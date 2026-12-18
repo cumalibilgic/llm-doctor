@@ -1,0 +1,134 @@
+// The diagnosis itself: pure functions from a snapshot of the machine to findings.
+// Nothing here runs a program, so every rule can be tested with a made-up snapshot.
+import { gb } from './util.mjs';
+
+export const VRAM_USABLE = 0.95;     // the driver and the desktop need some headroom
+export const SPILL_SHARED_GB = 0.35; // shared GPU memory above this, with VRAM nearly full, means spilling
+export const OTHERS_VRAM_GB = 1.5;
+export const RAM_LOW_FRACTION = 0.12;
+
+/** VRAM held by things other than the loaded models (desktop, browser, games...). */
+export function otherVramGB(snap) {
+  if (!snap.gpu) return 0;
+  // Without LM Studio's estimate, the weights alone are a floor: better than counting the model as 0.
+  const models = snap.models.reduce((s, m) => s + (m.runtime === 'ollama' ? m.vramGB || 0 : m.est?.gpuGB ?? m.sizeGB ?? 0), 0);
+  return Math.max(0, snap.gpu.vramUsedGB - models);
+}
+
+/** The VRAM one model may use, given what everything else holds. */
+export function vramBudgetGB(snap) {
+  return snap.gpu ? snap.gpu.vramTotalGB * VRAM_USABLE - otherVramGB(snap) : 0;
+}
+
+const rules = [
+  function noRuntime(s) {
+    if (s.runtimes.lmstudio.cli || s.runtimes.ollama.server) return;
+    return { level: 'error', title: 'No local LLM runtime found',
+      why: 'Neither the LM Studio command line (lms) nor an Ollama server on port 11434 answered.',
+      fix: ['LM Studio: install it, then run "lms bootstrap" once so "lms" is on your PATH.', 'Ollama: start it with "ollama serve".'] };
+  },
+
+  function noModel(s) {
+    if (s.models.length || !(s.runtimes.lmstudio.cli || s.runtimes.ollama.server)) return;
+    return { level: 'info', title: 'No model is loaded',
+      why: 'The settings that make a model slow only show once it is loaded.',
+      fix: ['Load the model you use, then run llm-doctor again.', 'Or run "llm-doctor tune" to find the fastest settings for it.'] };
+  },
+
+  function lmstudioDoesNotFit(s) {
+    if (!s.gpu) return;
+    const out = [];
+    for (const m of s.models) {
+      if (m.runtime !== 'lmstudio' || !m.est) continue;
+      const budget = vramBudgetGB(s);
+      if (m.est.gpuGB <= budget) {
+        out.push({ level: 'ok', title: `${m.key} fits in VRAM`,
+          why: `LM Studio estimates ${gb(m.est.gpuGB)} at ${m.ctx} tokens of context; about ${gb(budget)} is free for it.` });
+        continue;
+      }
+      const fix = m.fitCtx
+        ? [`Load it with a context that fits: lms load ${m.key} -c ${m.fitCtx} --gpu max`]
+        : ['Even a small context does not fit: pick a smaller quantization (Q4_K_M or Q3_K_M) or a smaller model.'];
+      fix.push('Or free VRAM: close games and browsers with hardware acceleration, or unload other models.');
+      out.push({ level: 'error', title: `${m.key} does not fit in VRAM at ${m.ctx} tokens of context`,
+        why: `LM Studio estimates ${gb(m.est.gpuGB)}, but only about ${gb(budget)} of your ${gb(s.gpu.vramTotalGB)} is free for it. ` +
+          'The rest goes to shared memory or the CPU. The more overflows, the slower it gets: on an RTX 4070 laptop, ' +
+          'a slight overflow cost up to 15–20%, and half the model on the CPU cut the speed to a third (42 to 13 tokens/s).',
+        fix });
+    }
+    return out;
+  },
+
+  function ollamaOnCpu(s) {
+    return s.models.filter((m) => m.runtime === 'ollama' && m.gpuPercent < 100 && s.gpu).map((m) => ({
+      level: m.gpuPercent < 90 ? 'error' : 'warn',
+      title: `${m.key}: ${100 - m.gpuPercent}% of the model runs on the CPU`,
+      why: `Only ${gb(m.vramGB)} of ${gb(m.sizeGB)} is in VRAM. Each token has to wait for the CPU part, so a split model is often several times slower.`,
+      fix: [`Lower the context, e.g. /set parameter num_ctx 4096 in "ollama run", or OLLAMA_CONTEXT_LENGTH=4096.`,
+        'Or use a smaller quantization tag of the same model.'],
+    }));
+  },
+
+  function sharedMemorySpill(s) {
+    if (!s.gpu || !s.sharedGpu) return;
+    const full = s.gpu.vramUsedGB / s.gpu.vramTotalGB > 0.9;
+    if (!full || s.sharedGpu.usedGB < SPILL_SHARED_GB) return;
+    return { level: 'warn', title: `VRAM is full and ${gb(s.sharedGpu.usedGB)} of GPU memory is in shared RAM`,
+      why: 'On Windows the NVIDIA driver moves what does not fit into system RAM instead of failing ("sysmem fallback"). It works, but much slower, and nothing tells you.',
+      fix: ['Lower the context length or use a smaller quantization so the model fits.',
+        'To get an error instead of a silent slowdown: NVIDIA Control Panel, Manage 3D settings, CUDA - Sysmem Fallback Policy, Prefer No Sysmem Fallback.'] };
+  },
+
+  function othersHoldVram(s) {
+    const other = otherVramGB(s);
+    if (!s.gpu || other < OTHERS_VRAM_GB) return;
+    return { level: 'warn', title: `Other programs hold ${gb(other)} of VRAM`,
+      why: `That is ${Math.round((100 * other) / s.gpu.vramTotalGB)}% of your GPU memory that the model cannot use.`,
+      fix: ['Close games, video editors and extra browser windows, or turn off hardware acceleration in the browser.',
+        'Unload models you are not using.'] };
+  },
+
+  function lowRam(s) {
+    const { totalGB, freeGB } = s.ram;
+    if (freeGB / totalGB >= RAM_LOW_FRACTION && freeGB >= 1.5) return;
+    const top = s.processes.slice(0, 5).map((p) => `${p.name} ${gb(p.gb)}`).join(', ');
+    return { level: 'warn', title: `Only ${gb(freeGB)} of ${gb(totalGB)} RAM is free`,
+      why: 'When RAM runs out, Windows and macOS swap to disk and everything, the model included, slows to a crawl.' +
+        (top ? ` Biggest users: ${top}.` : ''),
+      fix: ['Close the programs at the top of that list, browsers first.', 'Use a smaller model or quantization.'] };
+  },
+
+  // Measured on LM Studio: llama-server kept 6.1 GB of RAM for a 6.1 GB model that was fully on the GPU.
+  function modelAlsoInRam(s) {
+    const engine = s.processes.find((p) => /^(llama-server|ollama_llama_server|ollama)$/i.test(p.name));
+    const onGpu = s.models.filter((m) => (m.runtime === 'ollama' ? m.gpuPercent === 100 : m.est && s.gpu && m.est.gpuGB <= vramBudgetGB(s)));
+    const weights = onGpu.reduce((t, m) => t + (m.sizeGB || 0), 0);
+    if (!engine || !weights || engine.gb < 0.6 * weights) return;
+    return { level: 'info', title: `The model also takes ${gb(engine.gb)} of RAM (${engine.name}), though it runs on the GPU`,
+      why: 'The runtime keeps a copy of the weights in RAM (memory-mapped or locked). That RAM is not available to other programs.',
+      fix: ['LM Studio: in the model\'s load settings, try turning off "Keep Model in Memory" and "Try mmap()", then compare with llm-doctor again.',
+        'Not yet measured by llm-doctor: check that loading stays fast enough for you.'] };
+  },
+
+  function bigContext(s) {
+    return s.models.filter((m) => m.ctx >= 32768 && !(m.est && s.gpu && m.est.gpuGB > vramBudgetGB(s))).map((m) => ({
+      level: 'info', title: `${m.key} is loaded with ${m.ctx} tokens of context`,
+      why: 'The memory for context is reserved up front, and long contexts also slow down every token. Most chats never use 32K.',
+      fix: ['If you do not need long documents, 8192 is usually plenty.'],
+    }));
+  },
+
+  function noGpu(s) {
+    if (s.gpu || !s.models.length) return;
+    return { level: 'info', title: 'No NVIDIA GPU found: the model runs on the CPU',
+      why: 'On the CPU, speed is limited by RAM bandwidth, so model size matters most. (AMD, Intel and Apple GPUs are not checked yet.)',
+      fix: ['Prefer models up to about 8B at Q4_K_M, or mixture-of-experts models with few active parameters.'] };
+  },
+];
+
+const ORDER = { error: 0, warn: 1, info: 2, ok: 3 };
+
+export function diagnose(snap) {
+  return rules.flatMap((rule) => [rule(snap)].flat().filter(Boolean))
+    .sort((a, b) => ORDER[a.level] - ORDER[b.level]);
+}

@@ -1,0 +1,31 @@
+{
+  "name": "llm-doctor",
+  "version": "0.1.0",
+  "description": "Find out why your local LLM is slow, measure it, and fix it. One command for LM Studio and Ollama.",
+  "type": "module",
+  "bin": {
+    "llm-doctor": "bin/llm-doctor.mjs"
+  },
+  "files": [
+    "bin",
+    "src"
+  ],
+  "scripts": {
+    "test": "node --test test/"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "keywords": [
+    "llm",
+    "local-llm",
+    "lm-studio",
+    "ollama",
+    "llama.cpp",
+    "gguf",
+    "vram",
+    "performance",
+    "diagnostics"
+  ],
+  "license": "MIT"
+}

@@ -1,0 +1,95 @@
+#!/usr/bin/env node
+import { doctor } from '../src/doctor.mjs';
+import { bench, tune } from '../src/tune.mjs';
+import { gb } from '../src/util.mjs';
+
+const color = process.stdout.isTTY && !process.env.NO_COLOR;
+const c = (code) => (s) => (color ? `\x1b[${code}m${s}\x1b[0m` : s);
+const red = c(31), yellow = c(33), green = c(32), cyan = c(36), dim = c(2), bold = c(1);
+const ICON = { error: red('✖'), warn: yellow('▲'), info: cyan('ℹ'), ok: green('✔') };
+
+const HELP = `llm-doctor: find out why your local LLM is slow, and fix it
+
+Usage:
+  llm-doctor              check the machine and the loaded models
+  llm-doctor bench        measure the speed of the loaded models
+  llm-doctor tune [model] try context lengths for an LM Studio model and recommend one
+  llm-doctor tune [model] --ctx 4096,8192   try only these context lengths
+
+Options:
+  --json   machine-readable output
+  --help   this text`;
+
+const args = process.argv.slice(2);
+const json = args.includes('--json');
+const ctxArg = args.indexOf('--ctx');
+const contexts = ctxArg >= 0 ? args[ctxArg + 1]?.split(',').map(Number) : undefined;
+const positional = args.filter((a, i) => !a.startsWith('--') && (ctxArg < 0 || i !== ctxArg + 1));
+const [cmd = 'doctor', model] = positional;
+const log = json ? () => {} : (s) => console.log(dim(s));
+
+function printSystem(s) {
+  const g = s.gpu ? `${s.gpu.name}, ${gb(s.gpu.vramUsedGB)} of ${gb(s.gpu.vramTotalGB)} VRAM in use` : 'no NVIDIA GPU found';
+  console.log(bold('Machine'));
+  console.log(`  RAM  ${gb(s.ram.totalGB - s.ram.freeGB)} of ${gb(s.ram.totalGB)} in use`);
+  console.log(`  GPU  ${g}`);
+  const rt = [s.runtimes.lmstudio.cli && `LM Studio${s.runtimes.lmstudio.server ? '' : ' (server off)'}`,
+    s.runtimes.ollama.server && 'Ollama'].filter(Boolean);
+  console.log(`  Runtimes  ${rt.join(', ') || 'none found'}`);
+  for (const m of s.models) {
+    const where = m.runtime === 'ollama' ? `, ${m.gpuPercent}% on GPU` : m.est ? `, ~${gb(m.est.gpuGB)} VRAM estimated` : '';
+    console.log(`  Loaded  ${m.key} ${dim(`(${m.quant || '?'}, ${m.ctx ?? '?'} ctx${where})`)}`);
+  }
+  console.log();
+}
+
+function printFindings(findings) {
+  for (const f of findings) {
+    console.log(`${ICON[f.level]} ${bold(f.title)}`);
+    if (f.why) console.log(`  ${f.why}`);
+    for (const x of f.fix || []) console.log(`  ${green('→')} ${x}`);
+    console.log();
+  }
+  const n = (l) => findings.filter((f) => f.level === l).length;
+  if (!n('error') && !n('warn')) console.log(green('Nothing is slowing your local LLM down that llm-doctor can see.'));
+  else console.log(`${n('error')} problem(s), ${n('warn')} warning(s).`);
+}
+
+try {
+  if (args.includes('--help') || cmd === 'help') {
+    console.log(HELP);
+  } else if (cmd === 'doctor') {
+    const { snap, findings } = await doctor();
+    if (json) console.log(JSON.stringify({ snap, findings }, null, 2));
+    else { printSystem(snap); printFindings(findings); }
+    process.exitCode = findings.some((f) => f.level === 'error') ? 1 : 0;
+  } else if (cmd === 'bench') {
+    const res = await bench({ log });
+    if (json) console.log(JSON.stringify(res, null, 2));
+    else if (!res.length) console.log('No loaded model to measure. Load one in LM Studio or Ollama first.');
+    else for (const r of res) {
+      console.log(`${bold(r.model)} ${dim(`(${r.runtime}, ${r.ctx ?? '?'} ctx)`)}`);
+      console.log(`  ${bold(r.tps.toFixed(1))} tokens/s ${dim(`(${r.tpsMin.toFixed(1)}–${r.tpsMax.toFixed(1)} over 3 runs)`)}, first token after ${r.ttft.toFixed(2)} s`);
+    }
+  } else if (cmd === 'tune') {
+    const res = await tune({ model, contexts, log });
+    if (json) console.log(JSON.stringify(res, null, 2));
+    else {
+      console.log(`\n${bold('Results for')} ${res.key} ${dim(`(measured with a ~${res.depth}-token prompt)`)}`);
+      for (const r of res.results) {
+        const ctx = `  ${String(r.ctx).padStart(6)} ctx  `;
+        const over = r.overflows ? yellow(' overflows VRAM') : '';
+        if (r.skipped) console.log(`${ctx}${dim('skipped:')}${over}${dim(` (needs ~${gb(r.estGB)})`)}`);
+        else if (r.error) console.log(`${ctx}${red('failed')} ${dim(r.error)}`);
+        else console.log(`${ctx}${r.tps.toFixed(1).padStart(6)} tokens/s ${dim(`(${r.tpsMin.toFixed(1)}–${r.tpsMax.toFixed(1)})`)}${over}${r === res.best ? green(' ← recommended') : ''}`);
+      }
+      if (res.command) console.log(`\nLoad it like this:\n  ${cyan(res.command)}\n${dim('In the LM Studio app: set the same Context Length and GPU Offload to max in the model\'s load settings.')}`);
+    }
+  } else {
+    console.error(`Unknown command "${cmd}".\n\n${HELP}`);
+    process.exitCode = 2;
+  }
+} catch (e) {
+  console.error(red(e.message));
+  process.exitCode = 1;
+}
