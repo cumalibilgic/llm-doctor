@@ -56,6 +56,7 @@ the setup you actually have and measuring it.
 | `llm-doctor bench` | Measures the loaded models: decode & prompt tokens/s (median and spread over 3 runs), TTFT, and GPU clock, power & temp |
 | `llm-doctor bench --card` | Prints a shareable terminal box (or `--card=md` for Markdown) from your benchmark results |
 | `llm-doctor tune [model]` | Loads the model at several context lengths, measures each with a ~3,000-token prompt, recommends one and says how to set it |
+| `llm-doctor eval <a> <b>` | Compares two models or quantizations on the same prompts (or `--prompts file`) for speed, VRAM, and answer quality |
 
 Add `--json` to any command for machine-readable output. `llm-doctor` exits with 1 when it finds a problem.
 
@@ -119,8 +120,8 @@ This is v0.1. Be aware:
 ## Roadmap
 
 - v0.2: Linux and macOS memory, AMD & Apple Silicon GPUs, interactive `fix`, and shareable `--card` benchmark output
-- v0.3: `llm-doctor eval`: is Q4 as good as Q8 *on your tasks*? Quality, speed and memory side by side
-- v0.4: standalone `llama-server` & before/after SVG comparison cards
+- v0.3: `llm-doctor eval`: side-by-side speed, memory, and answer quality comparison (implemented)
+- v0.4: before/after SVG comparison cards
 
 ## Contributing
 
