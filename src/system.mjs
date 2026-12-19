@@ -175,8 +175,35 @@ function linuxAmdGpu() {
   return parseRocmSmi(run('rocm-smi', ['--showmeminfo', 'vram', '--showproductname', '--json']));
 }
 
+const VENDORS = { 4318: 'nvidia', 4098: 'amd', 32902: 'intel' }; // PCI vendor ids 10DE, 1002, 8086
+
+/**
+ * Pick the graphics card from "card|id|vendor|VRAM|name" and "used|id|bytes" lines. Windows keeps
+ * entries of older driver sessions, so only a card whose id also has a usage counter is there now.
+ */
+export function parseWindowsGpus(text) {
+  const rows = (text || '').split(/\r?\n/).map((l) => l.trim().split('|'));
+  const used = new Map(rows.filter((r) => r[0] === 'used').map((r) => [r[1], Number(r[2])]));
+  return rows.filter((r) => r[0] === 'card' && used.has(r[1])).map(([, id, vendor, vram, ...name]) => ({
+    vendor: VENDORS[vendor] || 'other', name: name.join('|'), vramTotalGB: toGB(Number(vram)), vramUsedGB: toGB(used.get(id)),
+  })).filter((g) => g.vramTotalGB >= MIN_DISCRETE_VRAM_GB).sort((a, b) => b.vramTotalGB - a.vramTotalGB)[0] || null;
+}
+
+/** Any graphics card on Windows, from what the system itself knows about it. */
+function windowsGpu() {
+  if (!isWin) return null;
+  return parseWindowsGpus(run('powershell', ['-NoProfile', '-Command', `
+    [Console]::OutputEncoding = [Text.Encoding]::UTF8
+    Get-ChildItem 'HKLM:\\SOFTWARE\\Microsoft\\DirectX' -EA 0 | % { $p = Get-ItemProperty $_.PSPath
+      if ($p.AdapterLuid) { 'card|{0}|{1}|{2}|{3}' -f $p.AdapterLuid, $p.VendorId, $p.DedicatedVideoMemory, $p.Description } }
+    (Get-Counter '\\GPU Adapter Memory(*)\\Dedicated Usage' -EA 0).CounterSamples | % {
+      if ($_.InstanceName -match 'luid_0x([0-9a-f]+)_0x([0-9a-f]+)') {
+        'used|{0}|{1}' -f ([Convert]::ToInt64($Matches[1], 16) * 4294967296 + [Convert]::ToInt64($Matches[2], 16)), [int64]$_.CookedValue } }
+    exit 0`]));
+}
+
 export function gpu() {
-  return nvidiaGpus().primary ?? macGpu() ?? linuxAmdGpu();
+  return nvidiaGpus().primary ?? macGpu() ?? linuxAmdGpu() ?? windowsGpu();
 }
 
 export function parseOnBattery(text) {
@@ -293,7 +320,7 @@ function winSnapshotMetrics() {
 
 export function snapshotSystem() {
   const nv = nvidiaGpus();
-  const primary = nv.primary ?? macGpu() ?? linuxAmdGpu();
+  const primary = nv.primary ?? macGpu() ?? linuxAmdGpu() ?? windowsGpu();
   const extra = isWin
     ? winSnapshotMetrics()
     : { onBattery: onBattery(), sharedGpu: null, processes: topProcesses() };
