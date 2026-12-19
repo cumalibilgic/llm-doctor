@@ -30,6 +30,7 @@ Usage:
 
 Options:
   --prompts <file>  custom prompts (.json or .txt) for eval
+  --max-tokens <n>  max completion tokens per prompt in eval (default: 512)
   --full            print full model answers in eval
   --card[=md|svg]   print a shareable card (terminal box, Markdown, or SVG file)
   --out <file>      output path when using --card=svg (default: llm-doctor-card.svg)
@@ -41,7 +42,7 @@ Options:
 
 const parsed = parseCliArgs(process.argv.slice(2), {
   flags: ['--json', '--help', '-h', '--version', '-v', '--yes', '-y', '--full'],
-  valueFlags: ['--ctx', '--prompts', '--out', '--interval'],
+  valueFlags: ['--ctx', '--prompts', '--out', '--interval', '--max-tokens'],
   optionalValueFlags: ['--card'],
 });
 const json = parsed.flags.has('--json');
@@ -172,8 +173,10 @@ try {
     }
   } else if (cmd === 'eval') {
     const ctxVal = Object.hasOwn(values, '--ctx') ? parseContexts(values['--ctx'])[0] : 4096;
+    const maxTokens = Object.hasOwn(values, '--max-tokens') ? Number(values['--max-tokens']) : 512;
+    if (!Number.isInteger(maxTokens) || maxTokens <= 0) throw new Error('--max-tokens must be a positive integer.');
     const prompts = values['--prompts'] ? loadEvalPrompts(values['--prompts']) : DEFAULT_EVAL_PROMPTS;
-    const report = await evaluateModels({ models: positional.slice(1), ctx: ctxVal, prompts, log });
+    const report = await evaluateModels({ models: positional.slice(1), ctx: ctxVal, maxTokens, prompts, log });
     if (json) console.log(JSON.stringify(report, null, 2));
     else if (parsed.flags.has('--card')) {
       if (values['--card'] === 'svg') {
