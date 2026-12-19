@@ -13,7 +13,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/demo.gif" width="800" alt="A 9B model with 17 of its 33 layers on the GPU runs at 13 tokens/s. llm-doctor finds it and prints the command that fixes it. With all 33 layers on the GPU the same model runs at 42 tokens/s.">
+  <img src="https://raw.githubusercontent.com/cumalibilgic/llm-doctor/main/docs/demo.gif" width="800" alt="A 9B model with 17 of its 33 layers on the GPU runs at 13 tokens/s. llm-doctor finds it and prints the command that fixes it. With all 33 layers on the GPU the same model runs at 42 tokens/s.">
 </p>
 <p align="center"><sub>Speeds measured on an RTX 4070 laptop (8 GB). Made with <a href="https://github.com/cumalibilgic/cinematic-3d-video">cinematic-3d-video</a>.</sub></p>
 
@@ -21,7 +21,7 @@
 > If it gets your machine wrong, please [tell me what it said](https://github.com/cumalibilgic/llm-doctor/issues/new?template=report.yml).
 
 ```
-npx github:cumalibilgic/llm-doctor
+npx local-llm-doctor
 ```
 
 ```
@@ -94,10 +94,10 @@ Add `--json` to any command for machine-readable output. `llm-doctor` exits with
 Run `llm-doctor bench --card=svg`, `llm-doctor eval modelA modelB --card=svg`, or `llm-doctor fix --bench --card=svg` to generate dark-mode SVG cards ready for GitHub, Reddit, or X:
 
 <p align="center">
-  <img src="docs/before-after-card.svg" width="700" alt="Real measured llm-doctor fix --bench --card=svg card showing 15.6 tok/s to 38.5 tok/s (2.47x speedup) on RTX 4070 Laptop GPU">
+  <img src="https://raw.githubusercontent.com/cumalibilgic/llm-doctor/main/docs/before-after-card.svg" width="700" alt="Real measured llm-doctor fix --bench --card=svg card showing 15.6 tok/s to 38.5 tok/s (2.47x speedup) on RTX 4070 Laptop GPU">
 </p>
 <p align="center">
-  <img src="docs/bench-card.svg" width="700" alt="Sample llm-doctor bench SVG card on RTX 4070 Laptop GPU showing decode, prefill, TTFT, clock, power, and temperature">
+  <img src="https://raw.githubusercontent.com/cumalibilgic/llm-doctor/main/docs/bench-card.svg" width="700" alt="Sample llm-doctor bench SVG card on RTX 4070 Laptop GPU showing decode, prefill, TTFT, clock, power, and temperature">
 </p>
 
 ## What it checks
@@ -132,9 +132,12 @@ Not measured: models that do not fit on the GPU, where these memory settings may
 Needs Node.js 20 or newer.
 
 ```
-npx github:cumalibilgic/llm-doctor            # run without installing
-npm install -g github:cumalibilgic/llm-doctor # or install it
+npx local-llm-doctor              # run without installing
+npm install -g local-llm-doctor   # or install it, then run "llm-doctor"
 ```
+
+The npm package is called `local-llm-doctor`: `llm-doctor` on npm is a different project.
+Without installing, put `npx local-llm-doctor` where this page says `llm-doctor`, for example `npx local-llm-doctor bench`.
 
 LM Studio: the `lms` command must be on your PATH (run `lms bootstrap` once if it is not), and
 `bench` and `tune` need its server: `lms server start`. Ollama: just have it running.
@@ -157,7 +160,8 @@ This is an early version (see [CHANGELOG.md](CHANGELOG.md)). Be aware:
 
 - v0.2: Linux and macOS memory, AMD & Apple Silicon GPUs, standalone `llama-server`, interactive `fix`, live `watch`, and `--card` (`md` & `svg`) — implemented
 - v0.3: `llm-doctor eval` side-by-side speed, memory, and answer quality comparison — implemented
-- v0.4: automated before/after comparison cards (`fix --bench --card=svg`) — implemented; Windows any-GPU VRAM ([#4](https://github.com/cumalibilgic/llm-doctor/pull/4)) in progress
+- v0.4: before/after comparison cards (`fix --bench --card=svg`), "is my speed normal?" in `bench`, and faster checks — implemented
+- Next: Windows any-GPU VRAM ([#4](https://github.com/cumalibilgic/llm-doctor/pull/4))
 
 ## Contributing
 
