@@ -5,7 +5,7 @@ import { largestFittingCtx } from '../src/doctor.mjs';
 import { pickBest, parseContexts, tuneBudgetGB } from '../src/tune.mjs';
 import { parseEngine, parseProcess, blockCount, gpuShare, gpuRatio, engineFor } from '../src/engine.mjs';
 import { parseNum } from '../src/util.mjs';
-import { parseGpuSamples } from '../src/system.mjs';
+import { parseGpuSamples, parseVmStat, ram } from '../src/system.mjs';
 
 // A machine like the one this was first measured on: RTX 4070 Laptop (8 GB), 16 GB RAM.
 const base = (over = {}) => ({
@@ -174,6 +174,19 @@ test('the process id is read with the command line', () => {
   assert.equal(e.pid, 4321);
   assert.equal(e.gpuLayers, 17);
   assert.equal(parseProcess('4321 grep llama-server'), null);
+});
+
+test('macOS: file cache counts as available RAM', () => {
+  const text = 'Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages free:    10000.\nPages active:  150000.\n' +
+    'Pages inactive:  140000.\nPages speculative:  2000.\nPages wired down:  90000.\n';
+  assert.equal(parseVmStat(text), 152000 * 16384);
+  assert.equal(parseVmStat('something else'), null);
+  assert.equal(parseVmStat(null), null);
+});
+
+test('RAM on this machine: some is free, and not more than there is', () => {
+  const { totalGB, freeGB } = ram();
+  assert.ok(freeGB > 0 && freeGB <= totalGB, `${freeGB} of ${totalGB}`);
 });
 
 test('the transfer buffer of a model loaded without mmap is not a spill', () => {
