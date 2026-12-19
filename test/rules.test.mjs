@@ -1,9 +1,9 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { diagnose, otherVramGB } from '../src/rules.mjs';
-import { largestFittingCtx } from '../src/doctor.mjs';
+import { largestFittingCtx, classifyExtraEngines } from '../src/doctor.mjs';
 import { pickBest, parseContexts, tuneBudgetGB } from '../src/tune.mjs';
-import { parseEngine, parseProcess, blockCount, gpuShare, gpuRatio, engineFor } from '../src/engine.mjs';
+import { parseEngine, parseProcess, blockCount, gpuShare, gpuRatio, engineFor, llamaServerUrl } from '../src/engine.mjs';
 import { parseNum, parseCliArgs } from '../src/util.mjs';
 import {
   parseGpuSamples, parseVmStat, parseProcMeminfo, parseNvidiaGpus,
@@ -472,4 +472,54 @@ test('AMD GPU Ollama split does not promise reload fixes it', () => {
   }));
   assert.equal(f[0].level, 'error');
   assert.ok(!f[0].fix.some((x) => x.includes('There is room')));
+});
+
+test('standalone llama-server parsing, classification, diagnostics, and bench timings', async () => {
+  const e = parseEngine('llama-server -m /models/qwen.gguf -ngl 20 -c 16384 --host 0.0.0.0 --port 8081 --alias qwen-local');
+  assert.equal(e.port, 8081);
+  assert.equal(e.host, '0.0.0.0');
+  assert.equal(e.alias, 'qwen-local');
+  assert.equal(llamaServerUrl(e), 'http://127.0.0.1:8081');
+
+  const f = diagnose(base({
+    runtimes: { lmstudio: { cli: false, server: false }, ollama: { server: false }, llamacpp: { server: true } },
+    models: [{ runtime: 'llamacpp', key: 'qwen-local', ctx: 16384, share: { onGpu: 20, total: 33, percent: 61 }, flashAttn: false }],
+  }));
+  assert.equal(f[0].level, 'error');
+  assert.match(f[0].fix[0], /-ngl 99/);
+  assert.ok(f.some((x) => /Flash Attention is disabled/.test(x.title) && /-fa on/.test(x.fix[0])));
+
+  const { llamacpp } = await import('../src/runtimes.mjs');
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    if (url.endsWith('/health')) return { ok: true, json: async () => ({ status: 'ok' }) };
+    if (url.endsWith('/v1/chat/completions')) {
+      return {
+        ok: true,
+        json: async () => ({
+          timings: { predicted_n: 64, predicted_per_second: 48.5, prompt_ms: 250, prompt_per_second: 720 },
+        }),
+      };
+    }
+    return { ok: false };
+  };
+  try {
+    const running = [
+      { pid: 10, path: '/home/u/.lmstudio/models/orphan.gguf', name: 'orphan', share: { onGpu: 33, total: 33, percent: 100 } },
+      { pid: 20, path: '/models/qwen.gguf', name: 'qwen-local', port: 8081, sizeGB: 5, share: { onGpu: 33, total: 33, percent: 100 } },
+    ];
+    const classified = await classifyExtraEngines(running, [], true);
+    assert.equal(classified.orphans.length, 1);
+    assert.equal(classified.orphans[0].pid, 10);
+    assert.equal(classified.standalone.length, 1);
+    assert.equal(classified.standalone[0].runtime, 'llamacpp');
+    assert.equal(classified.standalone[0].baseUrl, 'http://127.0.0.1:8081');
+
+    const b = await llamacpp.bench(classified.standalone[0]);
+    assert.equal(b.tps, 48.5);
+    assert.equal(b.ttft, 0.25);
+    assert.equal(b.promptTps, 720);
+  } finally {
+    globalThis.fetch = real;
+  }
 });

@@ -53,7 +53,8 @@ function printSystem(s) {
     console.log(`       ${extra.name}, ${gb(extra.vramUsedGB)} of ${gb(extra.vramTotalGB)} VRAM in use`);
   }
   const rt = [s.runtimes.lmstudio.cli && `LM Studio${s.runtimes.lmstudio.server ? '' : ' (server off)'}`,
-    s.runtimes.ollama.server && 'Ollama'].filter(Boolean);
+    s.runtimes.ollama.server && 'Ollama',
+    s.runtimes.llamacpp?.server && 'llama-server'].filter(Boolean);
   console.log(`  Runtimes  ${rt.join(', ') || 'none found'}`);
   for (const m of s.models) {
     const where = m.runtime === 'ollama' ? `, ${m.gpuPercent}% on GPU` : `${m.share ? `, ${m.share.onGpu}/${m.share.total} layers on GPU` : ''}`;
