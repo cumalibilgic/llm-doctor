@@ -50,9 +50,7 @@ export function parseEngine(line) {
   };
 }
 
-/** `<arch>.block_count` from the start of a GGUF file: the number of layers, without the output layer. */
-export function blockCount(buf) {
-  if (buf.toString('latin1', 0, 4) !== 'GGUF') return null;
+function scanBlockCount(buf) {
   const key = Buffer.from('.block_count');
   const at = buf.indexOf(key);
   if (at < 0 || at + key.length + 8 > buf.length) return null;
@@ -60,12 +58,35 @@ export function blockCount(buf) {
   return type === 4 || type === 5 ? buf.readUInt32LE(at + key.length + 4) : null; // UINT32 or INT32
 }
 
-function layersInFile(path) {
+/** `<arch>.block_count` from the start of a GGUF file: the number of layers, without the output layer. */
+export function blockCount(buf) {
+  if (buf.toString('latin1', 0, 4) !== 'GGUF') return null;
+  return scanBlockCount(buf);
+}
+
+/** Read `<arch>.block_count` from a GGUF file, scanning up to 16 MB if a large tokenizer comes first. */
+export function layersInFile(path) {
   let fd;
   try {
     fd = openSync(path, 'r');
-    const buf = Buffer.alloc(1 << 20);
-    return blockCount(buf.subarray(0, readSync(fd, buf, 0, buf.length, 0)));
+    const chunkSize = 1 << 20;
+    const overlap = 32;
+    const maxOffset = 16 << 20;
+    const buf = Buffer.alloc(chunkSize);
+    const firstRead = readSync(fd, buf, 0, chunkSize, 0);
+    const firstSlice = buf.subarray(0, firstRead);
+    if (firstSlice.toString('latin1', 0, 4) !== 'GGUF') return null;
+    const hit = scanBlockCount(firstSlice);
+    if (hit !== null) return hit;
+
+    for (let pos = chunkSize - overlap; pos < maxOffset; pos += chunkSize - overlap) {
+      const n = readSync(fd, buf, 0, chunkSize, pos);
+      if (n <= overlap) break;
+      const found = scanBlockCount(buf.subarray(0, n));
+      if (found !== null) return found;
+      if (n < chunkSize) break;
+    }
+    return null;
   } catch {
     return null;
   } finally {

@@ -22,7 +22,7 @@ const normPath = (p) => (p || '').replace(/\\/g, '/').toLowerCase();
 const isLmManagedPath = (p) => /(?:^|\/)(?:\.lmstudio|\.cache\/lm-studio)\//.test(normPath(p));
 
 /** Partition unmatched `llama-server` processes into standalone `llamacpp` servers vs LM Studio orphans. */
-export async function classifyExtraEngines(running, loadedLm, hasLmCli) {
+export async function classifyExtraEngines(running, loadedLm, hasLmCli, { getProcessVram = processVramGB } = {}) {
   const matchedPids = new Set();
   for (const m of loadedLm) {
     const e = engineFor(running, m);
@@ -34,12 +34,12 @@ export async function classifyExtraEngines(running, loadedLm, hasLmCli) {
     if (matchedPids.has(e.pid)) continue;
     if (loadedLm.some((m) => m.path && normPath(e.path).endsWith(normPath(m.path)))) continue;
     if (hasLmCli && isLmManagedPath(e.path)) {
-      orphans.push({ pid: e.pid, path: e.path, vramGB: processVramGB(e.pid) });
+      orphans.push({ pid: e.pid, path: e.path, vramGB: getProcessVram(e.pid) });
       continue;
     }
     const baseUrl = llamaServerUrl(e);
     if (await llamacpp.serverUp(baseUrl)) {
-      const vram = processVramGB(e.pid) ?? (e.share && e.sizeGB ? (e.sizeGB * e.share.percent) / 100 : e.sizeGB);
+      const vram = getProcessVram(e.pid) ?? (e.share && e.sizeGB ? (e.sizeGB * e.share.percent) / 100 : e.sizeGB);
       standalone.push({
         runtime: 'llamacpp',
         key: e.name,

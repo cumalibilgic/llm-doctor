@@ -54,15 +54,16 @@ the setup you actually have and measuring it.
 | `llm-doctor` | Checks the machine and every loaded model, and says what to change |
 | `llm-doctor fix` | Applies safe runtime fixes (prompts before changing anything; pass `--yes` to skip prompts) |
 | `llm-doctor bench` | Measures the loaded models: decode & prompt tokens/s (median and spread over 3 runs), TTFT, and GPU clock, power & temp |
-| `llm-doctor bench --card` | Prints a shareable terminal box (or `--card=md` for Markdown) from your benchmark results |
+| `llm-doctor bench --card` | Prints a shareable terminal box (`--card`), Markdown table (`--card=md`), or dark SVG card (`--card=svg`) |
 | `llm-doctor tune [model]` | Loads the model at several context lengths, measures each with a ~3,000-token prompt, recommends one and says how to set it |
 | `llm-doctor eval <a> <b>` | Compares two models or quantizations on the same prompts (or `--prompts file`) for speed, VRAM, and answer quality |
+| `llm-doctor watch` | Monitors RAM, VRAM, shared-memory spill, GPU clock/power/temp, and loaded models live |
 
 Add `--json` to any command for machine-readable output. `llm-doctor` exits with 1 when it finds a problem.
 
 ## What it checks
 
-- LM Studio models with only part of their layers on the GPU, read from the running engine
+- LM Studio and standalone `llama-server` (`llama.cpp`) models with only part of their layers on the GPU, read from the running engine
 - A model that does not fit in VRAM at its context length, or only just, and a context that would
 - Flash Attention disabled, KV cache left on CPU, or unquantized `f16` KV cache on tight/long contexts
 - Multiple LM Studio parallel slots (`--parallel > 1`) multiplying KV cache VRAM
@@ -101,27 +102,23 @@ LM Studio: the `lms` command must be on your PATH (run `lms bootstrap` once if i
 
 ## Status and limits
 
-This is v0.1. Be aware:
+This is v0.2 (see [CHANGELOG.md](CHANGELOG.md)). Be aware:
 
-- Developed and tested on one machine: Windows 11, NVIDIA RTX 4070 Laptop, with LM Studio (a 9B model) and Ollama
-  0.40 (a 3B model). Users reported on an [RTX 4050 laptop](https://github.com/cumalibilgic/llm-doctor/issues/1) and an
-  [AMD RX 6550M](https://github.com/cumalibilgic/llm-doctor/issues/2), both with Ollama.
-- Apple Silicon (unified memory Metal wired limit) and Linux AMD GPUs (`sysfs` / `rocm-smi`) are read alongside NVIDIA GPUs; Intel and Windows AMD/Intel GPU memory checks are still in progress.
+- Primary hardware testing so far: Windows 11 (RTX 4070 Laptop, RTX 4050 Laptop, AMD RX 6550M) with LM Studio, Ollama, and standalone `llama-server`.
+- Apple Silicon (Metal wired limit + `vm_stat`) and Linux AMD GPUs (`sysfs` / `rocm-smi`) are supported; Intel and Windows AMD/Intel discrete VRAM limits are tracked in [#4](https://github.com/cumalibilgic/llm-doctor/pull/4).
 - `tune` tries context lengths only. In Ollama it cannot restore a GPU share you set by hand; it says so when that happens.
 - `bench` uses a short prompt. With long texts a model is slower, most of all when part of it runs on the CPU.
 - Fit checks use LM Studio's own memory estimate, which tends to be cautious. A "tight fit" can run at
   full speed in short chats. On the test laptop, 32K of context did, but with long texts its speed
   was uneven. `tune` measures with about 3,000 tokens, so it does not show that slowdown.
-- The GPU share is read from LM Studio's `llama-server` process. When that is not possible, llm-doctor
+- The GPU share is read from the `llama-server` process. When that is not possible, llm-doctor
   says so instead of calling the model fine.
-- `tune` measures speed, not answer quality. Comparing quality between quantizations on your own
-  tasks is the next step on the roadmap.
 
 ## Roadmap
 
-- v0.2: Linux and macOS memory, AMD & Apple Silicon GPUs, interactive `fix`, and shareable `--card` benchmark output
-- v0.3: `llm-doctor eval`: side-by-side speed, memory, and answer quality comparison (implemented)
-- v0.4: before/after SVG comparison cards
+- v0.2: Linux and macOS memory, AMD & Apple Silicon GPUs, standalone `llama-server`, interactive `fix`, live `watch`, and `--card` (`md` & `svg`) — implemented
+- v0.3: `llm-doctor eval` side-by-side speed, memory, and answer quality comparison — implemented
+- v0.4: Windows any-GPU VRAM ([#4](https://github.com/cumalibilgic/llm-doctor/pull/4)) & automated before/after comparison cards
 
 ## Contributing
 
