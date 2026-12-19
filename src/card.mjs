@@ -73,3 +73,74 @@ export function formatBenchCard(snap, results, { format = 'text' } = {}) {
     `└${bar}┘`,
   ].join('\n');
 }
+
+const esc = (s) => String(s ?? '')
+  .replace(/&/g, '&amp;')
+  .replace(/</g, '&lt;')
+  .replace(/>/g, '&gt;')
+  .replace(/"/g, '&quot;');
+
+/** Render a dark-mode shareable SVG card from benchmark results. */
+export function formatBenchSvg(snap, results) {
+  const rowH = 86;
+  const headerH = 88;
+  const footerH = 34;
+  const width = 760;
+  const height = headerH + Math.max(1, results.length) * rowH + footerH;
+  const hardware = `${gpuSummary(snap)} · ${gb(snap?.ram?.totalGB || 0)} RAM`;
+
+  const rows = results.map((r, i) => {
+    const y = headerH + i * rowH;
+    const share = modelShareLabel(snap, r);
+    const meta = [r.runtime, `${r.ctx ?? '?'} ctx`, share].filter(Boolean).join(' · ');
+    const prefill = r.promptTps ? `Prompt ${Math.round(r.promptTps)} tok/s · ` : '';
+    const load = gpuLoadLine(r) || 'AC';
+    return `
+  <rect x="24" y="${y}" width="${width - 48}" height="${rowH - 12}" rx="10" fill="#161b22" stroke="#30363d"/>
+  <text x="42" y="${y + 27}" fill="#f0f6fc" font-size="16" font-weight="600">${esc(r.model)}</text>
+  <text x="42" y="${y + 48}" fill="#8b949e" font-size="12.5">${esc(meta)}</text>
+  <text x="42" y="${y + 66}" fill="#79c0ff" font-size="12">${esc(`${prefill}TTFT ${r.ttft.toFixed(2)} s · ${load}`)}</text>
+  <text x="${width - 42}" y="${y + 36}" text-anchor="end" fill="#3fb950" font-size="24" font-weight="700">${r.tps.toFixed(1)} <tspan font-size="13" fill="#8b949e">tok/s</tspan></text>
+  <text x="${width - 42}" y="${y + 56}" text-anchor="end" fill="#8b949e" font-size="11.5">${esc(`${r.tpsMin.toFixed(1)}–${r.tpsMax.toFixed(1)} range`)}</text>`;
+  }).join('');
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" font-family="ui-sans-serif, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif">
+  <rect width="${width}" height="${height}" rx="14" fill="#0d1117"/>
+  <text x="24" y="38" fill="#f0f6fc" font-size="20" font-weight="700">llm-doctor benchmark</text>
+  <text x="24" y="62" fill="#8b949e" font-size="13">${esc(hardware)}</text>
+  <line x1="24" y1="76" x2="${width - 24}" y2="76" stroke="#21262d"/>${rows}
+  <text x="${width - 24}" y="${height - 12}" text-anchor="end" fill="#6e7681" font-size="11">github.com/cumalibilgic/llm-doctor</text>
+</svg>`;
+}
+
+/** Render a dark-mode shareable SVG comparison card from `eval` results. */
+export function formatEvalSvg(report) {
+  const rowH = 74;
+  const headerH = 88;
+  const footerH = 34;
+  const width = 760;
+  const height = headerH + Math.max(1, report.results.length) * rowH + footerH;
+
+  const rows = report.results.map((r, i) => {
+    const y = headerH + i * rowH;
+    const vram = r.vramGB != null ? gb(r.vramGB) : '-';
+    const gpu = r.gpuPercent != null ? `${r.gpuPercent}% GPU` : 'GPU ?';
+    const checks = r.totalChecks ? `${r.passed}/${r.totalChecks} checks` : 'no checks';
+    const tps = r.tps != null ? r.tps.toFixed(1) : '?';
+    const ttft = r.ttft != null ? `${r.ttft.toFixed(2)} s TTFT` : '';
+    return `
+  <rect x="24" y="${y}" width="${width - 48}" height="${rowH - 10}" rx="10" fill="#161b22" stroke="#30363d"/>
+  <text x="42" y="${y + 26}" fill="#f0f6fc" font-size="16" font-weight="600">${esc(r.model)}</text>
+  <text x="42" y="${y + 48}" fill="#8b949e" font-size="12.5">${esc(`${r.runtime} · ${vram} VRAM · ${gpu} · ${ttft}`)}</text>
+  <text x="${width - 42}" y="${y + 30}" text-anchor="end" fill="#3fb950" font-size="22" font-weight="700">${esc(tps)} <tspan font-size="12" fill="#8b949e">tok/s</tspan></text>
+  <text x="${width - 42}" y="${y + 50}" text-anchor="end" fill="#79c0ff" font-size="12">${esc(checks)}</text>`;
+  }).join('');
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" font-family="ui-sans-serif, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif">
+  <rect width="${width}" height="${height}" rx="14" fill="#0d1117"/>
+  <text x="24" y="38" fill="#f0f6fc" font-size="20" font-weight="700">llm-doctor eval</text>
+  <text x="24" y="62" fill="#8b949e" font-size="13">${esc(`${report.prompts.length} prompt(s) · ${report.ctx} ctx`)}</text>
+  <line x1="24" y1="76" x2="${width - 24}" y2="76" stroke="#21262d"/>${rows}
+  <text x="${width - 24}" y="${height - 12}" text-anchor="end" fill="#6e7681" font-size="11">github.com/cumalibilgic/llm-doctor</text>
+</svg>`;
+}
