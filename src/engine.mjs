@@ -1,0 +1,89 @@
+// How a model is really loaded: read from the running llama-server process, not from an estimate.
+// LM Studio's CLI reports the context length but not how many layers went to the GPU.
+import { openSync, readSync, closeSync } from 'node:fs';
+import { run } from './util.mjs';
+
+/** Split a command line into arguments, honouring double quotes (paths with spaces). */
+export function splitArgs(line) {
+  return (line.match(/(?:"[^"]*"|[^\s"])+/g) || []).map((a) => a.replace(/"/g, ''));
+}
+
+/** The load settings in one llama-server command line, or null when it has none. */
+export function parseEngine(line) {
+  const args = splitArgs(line);
+  const value = (...names) => {
+    for (let i = 0; i < args.length; i++) {
+      for (const n of names) {
+        if (args[i] === n) return args[i + 1];
+        if (args[i].startsWith(`${n}=`)) return args[i].slice(n.length + 1);
+      }
+    }
+  };
+  const layers = value('--n-gpu-layers', '--gpu-layers', '-ngl');
+  const path = value('--model', '-m');
+  if (!path || !/^\d+$/.test(layers ?? '')) return null;
+  return {
+    path,
+    gpuLayers: Number(layers),
+    ctx: Number(value('--ctx-size', '-c')) || undefined,
+    locked: args.includes('--mlock') || /mlock/.test(value('--load-mode') || ''),
+  };
+}
+
+/** `<arch>.block_count` from the start of a GGUF file: the number of layers, without the output layer. */
+export function blockCount(buf) {
+  if (buf.toString('latin1', 0, 4) !== 'GGUF') return null;
+  const key = Buffer.from('.block_count');
+  const at = buf.indexOf(key);
+  if (at < 0 || at + key.length + 8 > buf.length) return null;
+  const type = buf.readUInt32LE(at + key.length);
+  return type === 4 || type === 5 ? buf.readUInt32LE(at + key.length + 4) : null; // UINT32 or INT32
+}
+
+function layersInFile(path) {
+  let fd;
+  try {
+    fd = openSync(path, 'r');
+    const buf = Buffer.alloc(1 << 20);
+    return blockCount(buf.subarray(0, readSync(fd, buf, 0, buf.length, 0)));
+  } catch {
+    return null;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
+}
+
+/** Add the output layer, which llama.cpp also offloads, and turn the counts into a percentage. */
+export function gpuShare(gpuLayers, blocks) {
+  if (!blocks) return null;
+  const total = blocks + 1;
+  const onGpu = Math.min(gpuLayers, total);
+  return { onGpu, total, percent: Math.round((100 * onGpu) / total) };
+}
+
+/** The --gpu value for `lms load` that gives this share again; null when it is unknown. */
+export function gpuRatio(share) {
+  if (!share) return null;
+  if (share.onGpu === share.total) return 'max';
+  return share.onGpu ? (share.onGpu / share.total).toFixed(3) : 'off';
+}
+
+/** Every running llama-server, with its GPU share when the model file could be read. */
+export function engines() {
+  const out = process.platform === 'win32'
+    ? run('powershell', ['-NoProfile', '-Command',
+      "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-CimInstance Win32_Process -Filter \"Name='llama-server.exe'\" | % { $_.CommandLine }"])
+    : run('ps', ['-axo', 'args=']);
+  return (out || '').split(/\r?\n/).filter((l) => l.includes('llama-server')).map(parseEngine).filter(Boolean)
+    .map((e) => ({ ...e, share: gpuShare(e.gpuLayers, layersInFile(e.path)) }));
+}
+
+/** The engine serving this model: same file, and the same context when that file is loaded twice. */
+export function engineFor(list, model) {
+  const norm = (p) => p.replace(/\\/g, '/').toLowerCase();
+  if (!model.path) return null;
+  const same = list.filter((e) => norm(e.path).endsWith(norm(model.path)));
+  if (same.length < 2) return same[0] || null;
+  const byCtx = same.filter((e) => e.ctx === model.ctx);
+  return byCtx.length === 1 ? byCtx[0] : null; // cannot tell them apart: better unknown than wrong
+}

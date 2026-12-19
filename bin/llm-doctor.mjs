@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { doctor } from '../src/doctor.mjs';
-import { bench, tune } from '../src/tune.mjs';
+import { bench, tune, parseContexts } from '../src/tune.mjs';
 import { gb } from '../src/util.mjs';
 
 const color = process.stdout.isTTY && !process.env.NO_COLOR;
@@ -23,7 +23,7 @@ Options:
 const args = process.argv.slice(2);
 const json = args.includes('--json');
 const ctxArg = args.indexOf('--ctx');
-const contexts = ctxArg >= 0 ? args[ctxArg + 1]?.split(',').map(Number) : undefined;
+const unknown = args.find((a) => a.startsWith('-') && !['--json', '--help', '-h', '--ctx'].includes(a));
 const positional = args.filter((a, i) => !a.startsWith('--') && (ctxArg < 0 || i !== ctxArg + 1));
 const [cmd = 'doctor', model] = positional;
 const log = json ? () => {} : (s) => console.log(dim(s));
@@ -37,13 +37,13 @@ function printSystem(s) {
     s.runtimes.ollama.server && 'Ollama'].filter(Boolean);
   console.log(`  Runtimes  ${rt.join(', ') || 'none found'}`);
   for (const m of s.models) {
-    const where = m.runtime === 'ollama' ? `, ${m.gpuPercent}% on GPU` : m.est ? `, ~${gb(m.est.gpuGB)} VRAM estimated` : '';
+    const where = m.runtime === 'ollama' ? `, ${m.gpuPercent}% on GPU` : `${m.share ? `, ${m.share.onGpu}/${m.share.total} layers on GPU` : ''}`;
     console.log(`  Loaded  ${m.key} ${dim(`(${m.quant || '?'}, ${m.ctx ?? '?'} ctx${where})`)}`);
   }
   console.log();
 }
 
-function printFindings(findings) {
+function printFindings(findings, modelCount) {
   for (const f of findings) {
     console.log(`${ICON[f.level]} ${bold(f.title)}`);
     if (f.why) console.log(`  ${f.why}`);
@@ -51,17 +51,21 @@ function printFindings(findings) {
     console.log();
   }
   const n = (l) => findings.filter((f) => f.level === l).length;
-  if (!n('error') && !n('warn')) console.log(green('Nothing is slowing your local LLM down that llm-doctor can see.'));
+  if (!modelCount && !n('error')) console.log('No loaded model was checked.');
+  else if (!n('error') && !n('warn')) console.log(green('Nothing is slowing your local LLM down that llm-doctor can see.'));
   else console.log(`${n('error')} problem(s), ${n('warn')} warning(s).`);
 }
 
 try {
-  if (args.includes('--help') || cmd === 'help') {
+  if (args.includes('--help') || args.includes('-h') || cmd === 'help') {
     console.log(HELP);
+  } else if (unknown) {
+    console.error(`Unknown option "${unknown}".\n\n${HELP}`);
+    process.exitCode = 2;
   } else if (cmd === 'doctor') {
     const { snap, findings } = await doctor();
     if (json) console.log(JSON.stringify({ snap, findings }, null, 2));
-    else { printSystem(snap); printFindings(findings); }
+    else { printSystem(snap); printFindings(findings, snap.models.length); }
     process.exitCode = findings.some((f) => f.level === 'error') ? 1 : 0;
   } else if (cmd === 'bench') {
     const res = await bench({ log });
@@ -72,14 +76,14 @@ try {
       console.log(`  ${bold(r.tps.toFixed(1))} tokens/s ${dim(`(${r.tpsMin.toFixed(1)}–${r.tpsMax.toFixed(1)} over 3 runs)`)}, first token after ${r.ttft.toFixed(2)} s`);
     }
   } else if (cmd === 'tune') {
-    const res = await tune({ model, contexts, log });
+    const res = await tune({ model, contexts: ctxArg >= 0 ? parseContexts(args[ctxArg + 1]) : undefined, log });
     if (json) console.log(JSON.stringify(res, null, 2));
     else {
       console.log(`\n${bold('Results for')} ${res.key} ${dim(`(measured with a ~${res.depth}-token prompt)`)}`);
       for (const r of res.results) {
         const ctx = `  ${String(r.ctx).padStart(6)} ctx  `;
-        const over = r.overflows ? yellow(' overflows VRAM') : '';
-        if (r.skipped) console.log(`${ctx}${dim('skipped:')}${over}${dim(` (needs ~${gb(r.estGB)})`)}`);
+        const over = r.tight ? yellow(' tight fit: may slow down with long texts') : '';
+        if (r.skipped) console.log(`${ctx}${dim(`skipped: does not fit in VRAM (needs ~${gb(r.estGB)})`)}`);
         else if (r.error) console.log(`${ctx}${red('failed')} ${dim(r.error)}`);
         else console.log(`${ctx}${r.tps.toFixed(1).padStart(6)} tokens/s ${dim(`(${r.tpsMin.toFixed(1)}–${r.tpsMax.toFixed(1)})`)}${over}${r === res.best ? green(' ← recommended') : ''}`);
       }

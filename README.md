@@ -11,26 +11,24 @@ npx github:cumalibilgic/llm-doctor
 
 ```
 Machine
-  RAM  14.1 GB of 15.7 GB in use
-  GPU  NVIDIA GeForce RTX 4070 Laptop GPU, 7.6 GB of 8.0 GB VRAM in use
+  RAM  10.7 GB of 15.7 GB in use
+  GPU  NVIDIA GeForce RTX 4070 Laptop GPU, 5.0 GB of 8.0 GB VRAM in use
   Runtimes  LM Studio
-  Loaded  qwen3.5-9b (Q4_K_M, 32768 ctx, ~8.4 GB VRAM estimated)
+  Loaded  qwen3.5-9b (Q4_K_M, 8192 ctx, 17/33 layers on GPU)
 
-✖ qwen3.5-9b does not fit in VRAM at 32768 tokens of context
-  LM Studio estimates 8.4 GB, but only about 7.6 GB of your 8.0 GB is free for it. The rest goes
-  to shared memory or the CPU...
-  → Load it with a context that fits: lms load qwen3.5-9b -c 16384 --gpu max
+✖ qwen3.5-9b: only 17 of 33 layers are on the GPU
+  The other layers run on the CPU, and every token has to wait for them...
+  → Put all of it on the GPU: lms load qwen3.5-9b -c 8192 --gpu max
 
-▲ Only 1.6 GB of 15.7 GB RAM is free
-  ... Biggest users: llama-server 5.9 GB, chrome 1.5 GB, ...
+1 problem(s), 0 warning(s).
 ```
 
 ## Why
 
 The same model on the same laptop (RTX 4070, 8 GB) ran at **42 tokens/s** or at **13 tokens/s**.
-The only difference was a setting nobody sees: how much of the model is on the GPU. Long context
-lengths, other programs holding VRAM, and Windows quietly moving GPU memory into system RAM do the
-same, and the runtime tells you none of it.
+The only difference was how much of the model was on the GPU: all of it, or half. That setting is
+easy to miss once the model is loaded. Very long contexts, other programs holding VRAM, and Windows
+moving GPU memory into system RAM can slow a model down too.
 
 Tools like whichllm and llm-checker answer *"which model will fit?"* before you download.
 llm-doctor answers *"why is the model I am running slow, and what do I change?"*, by looking at
@@ -48,7 +46,8 @@ Add `--json` to any command for machine-readable output. `llm-doctor` exits with
 
 ## What it checks
 
-- A model that does not fit in VRAM at its context length, and the longest context that would
+- LM Studio models with only part of their layers on the GPU, read from the running engine
+- A model that does not fit in VRAM at its context length, or only just, and a context that would
 - Ollama models split between the GPU and the CPU
 - Windows "sysmem fallback": GPU memory spilling into shared system RAM
 - Other programs holding VRAM
@@ -75,8 +74,11 @@ This is v0.1. Be aware:
 
 - Tested on Windows 11, NVIDIA RTX 4070 Laptop, LM Studio. **Ollama support is written but not yet
   tested on a real machine.** macOS, Linux memory details, AMD, Intel and Apple GPUs are not checked yet.
-- Fit checks use LM Studio's own memory estimate, which tends to be cautious: a setting it calls
-  "overflowing" may still run at full speed. `tune` measures, so trust its numbers over the estimate.
+- Fit checks use LM Studio's own memory estimate, which tends to be cautious. A "tight fit" can run at
+  full speed in short chats. On the test laptop, 32K of context did, but with long texts its speed
+  was uneven. `tune` measures with about 3,000 tokens, so it does not show that slowdown.
+- The GPU share is read from LM Studio's `llama-server` process. When that is not possible, llm-doctor
+  says so instead of calling the model fine.
 - `tune` measures speed, not answer quality. Comparing quality between quantizations on your own
   tasks is the next step on the roadmap.
 

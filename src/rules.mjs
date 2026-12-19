@@ -4,20 +4,31 @@ import { gb } from './util.mjs';
 
 export const VRAM_USABLE = 0.95;     // the driver and the desktop need some headroom
 export const SPILL_SHARED_GB = 0.35; // shared GPU memory above this, with VRAM nearly full, means spilling
+export const VRAM_USABLE_FREE = 1.05;
+export const FAR_OVER = 1.15;        // estimates this far over the budget are an error, below it a warning
 export const OTHERS_VRAM_GB = 1.5;
 export const RAM_LOW_FRACTION = 0.12;
 
 /** VRAM held by things other than the loaded models (desktop, browser, games...). */
 export function otherVramGB(snap) {
   if (!snap.gpu) return 0;
+  // heldGB is the estimate for the share that is really on the GPU; est is for all of it.
   // Without LM Studio's estimate, the weights alone are a floor: better than counting the model as 0.
-  const models = snap.models.reduce((s, m) => s + (m.runtime === 'ollama' ? m.vramGB || 0 : m.est?.gpuGB ?? m.sizeGB ?? 0), 0);
+  const models = snap.models.reduce((s, m) => s + (m.runtime === 'ollama' ? m.vramGB || 0 : m.heldGB ?? m.est?.gpuGB ?? m.sizeGB ?? 0), 0);
   return Math.max(0, snap.gpu.vramUsedGB - models);
 }
 
-/** The VRAM one model may use, given what everything else holds. */
-export function vramBudgetGB(snap) {
-  return snap.gpu ? snap.gpu.vramTotalGB * VRAM_USABLE - otherVramGB(snap) : 0;
+export const isSplit = (m) => !!m?.share && m.share.onGpu < m.share.total;
+
+/**
+ * The VRAM LM Studio's estimate for this model may reach, given what everything else holds.
+ * The estimate for a fully loaded model is about 0.7 GB above its real use. With one loaded, that
+ * hides what the desktop holds, so some headroom is kept; with a split model (or none) the
+ * desktop's share is visible, so the estimate may go slightly over the total.
+ */
+export function vramBudgetGB(snap, model) {
+  if (!snap.gpu) return 0;
+  return snap.gpu.vramTotalGB * (isSplit(model) ? VRAM_USABLE_FREE : VRAM_USABLE) - otherVramGB(snap);
 }
 
 const rules = [
@@ -35,26 +46,53 @@ const rules = [
       fix: ['Load the model you use, then run llm-doctor again.', 'Or run "llm-doctor tune" to find the fastest settings for it.'] };
   },
 
-  function lmstudioDoesNotFit(s) {
+  // What was really loaded comes first: a split model is slow even when all of it would fit.
+  function lmstudioSplit(s) {
+    if (!s.gpu) return;
+    return s.models.filter((m) => m.runtime === 'lmstudio' && isSplit(m)).map((m) => {
+      const fits = m.est && m.est.gpuGB <= vramBudgetGB(s, m);
+      const ctx = fits ? m.ctx : m.fitCtx;
+      return {
+        level: 'error',
+        title: `${m.key}: only ${m.share.onGpu} of ${m.share.total} layers are on the GPU`,
+        why: 'The other layers run on the CPU, and every token has to wait for them. On an RTX 4070 laptop, ' +
+          'a 9B model dropped from 42 tokens/s to 22 with about 80% on the GPU, and to 13 with half.',
+        fix: ctx
+          ? [`Put all of it on the GPU: lms load ${m.key} -c ${ctx} --gpu max`,
+            'In the LM Studio app: set GPU Offload to the maximum in the model\'s load settings.']
+          : ['All of it does not seem to fit in VRAM: pick a smaller quantization or a smaller model.', 'To be sure, measure it: llm-doctor tune'],
+      };
+    });
+  },
+
+  function lmstudioFit(s) {
     if (!s.gpu) return;
     const out = [];
+    const budget = vramBudgetGB(s);
     for (const m of s.models) {
-      if (m.runtime !== 'lmstudio' || !m.est) continue;
-      const budget = vramBudgetGB(s);
-      if (m.est.gpuGB <= budget) {
-        out.push({ level: 'ok', title: `${m.key} fits in VRAM`,
-          why: `LM Studio estimates ${gb(m.est.gpuGB)} at ${m.ctx} tokens of context; about ${gb(budget)} is free for it.` });
-        continue;
+      if (m.runtime !== 'lmstudio' || isSplit(m)) continue;
+      if (!m.est) {
+        out.push({ level: 'info', title: `Could not check whether ${m.key} fits in VRAM`, why: 'LM Studio gave no memory estimate for it.' });
+      } else if (m.est.gpuGB > budget) {
+        const far = m.est.gpuGB > budget * FAR_OVER;
+        const fix = m.fitCtx
+          ? [`${far ? 'Load' : 'If you use long texts, load'} it with a context that fits: lms load ${m.key} -c ${m.fitCtx} --gpu max`]
+          : ['Even a small context does not fit: pick a smaller quantization or a smaller model.'];
+        fix.push('Or free VRAM: close games and browsers with hardware acceleration, or unload other models.');
+        out.push({ level: far ? 'error' : 'warn',
+          title: `${m.key} ${far ? 'does not fit' : 'is a tight fit'} in VRAM at ${m.ctx} tokens of context`,
+          why: `LM Studio estimates ${gb(m.est.gpuGB)}; about ${gb(budget)} of your ${gb(s.gpu.vramTotalGB)} is free for it. ` +
+            (far ? 'What does not fit goes to shared memory, which is much slower.'
+              : 'Short chats can still run at full speed, but it may slow down once the context fills up.'),
+          fix });
+      } else if (!m.share) {
+        out.push({ level: 'info', title: `${m.key} should fit in VRAM, but llm-doctor could not see how it was loaded`,
+          why: 'If part of it runs on the CPU, it is much slower than it could be.',
+          fix: ['Check that GPU Offload is at the maximum in the model\'s load settings in LM Studio.'] });
+      } else {
+        out.push({ level: 'ok', title: `${m.key} is fully on the GPU and fits in VRAM`,
+          why: `All ${m.share.total} layers are on the GPU. LM Studio estimates ${gb(m.est.gpuGB)} at ${m.ctx} tokens of context; about ${gb(budget)} is free for it.` });
       }
-      const fix = m.fitCtx
-        ? [`Load it with a context that fits: lms load ${m.key} -c ${m.fitCtx} --gpu max`]
-        : ['Even a small context does not fit: pick a smaller quantization (Q4_K_M or Q3_K_M) or a smaller model.'];
-      fix.push('Or free VRAM: close games and browsers with hardware acceleration, or unload other models.');
-      out.push({ level: 'error', title: `${m.key} does not fit in VRAM at ${m.ctx} tokens of context`,
-        why: `LM Studio estimates ${gb(m.est.gpuGB)}, but only about ${gb(budget)} of your ${gb(s.gpu.vramTotalGB)} is free for it. ` +
-          'The rest goes to shared memory or the CPU. The more overflows, the slower it gets: on an RTX 4070 laptop, ' +
-          'a slight overflow cost up to 15–20%, and half the model on the CPU cut the speed to a third (42 to 13 tokens/s).',
-        fix });
     }
     return out;
   },
@@ -101,13 +139,15 @@ const rules = [
   // Measured on LM Studio: llama-server kept 6.1 GB of RAM for a 6.1 GB model that was fully on the GPU.
   function modelAlsoInRam(s) {
     const engine = s.processes.find((p) => /^(llama-server|ollama_llama_server|ollama)$/i.test(p.name));
-    const onGpu = s.models.filter((m) => (m.runtime === 'ollama' ? m.gpuPercent === 100 : m.est && s.gpu && m.est.gpuGB <= vramBudgetGB(s)));
+    const onGpu = s.models.filter((m) => (m.runtime === 'ollama' ? m.gpuPercent === 100 : m.share && m.share.onGpu === m.share.total));
     const weights = onGpu.reduce((t, m) => t + (m.sizeGB || 0), 0);
     if (!engine || !weights || engine.gb < 0.6 * weights) return;
     return { level: 'info', title: `The model also takes ${gb(engine.gb)} of RAM (${engine.name}), though it runs on the GPU`,
-      why: 'The runtime keeps a copy of the weights in RAM (memory-mapped or locked). That RAM is not available to other programs.',
-      fix: ['LM Studio: in the model\'s load settings, try turning off "Keep Model in Memory" and "Try mmap()", then compare with llm-doctor again.',
-        'Not yet measured by llm-doctor: check that loading stays fast enough for you.'] };
+      why: onGpu.some((m) => m.locked)
+        ? 'The model was loaded with memory locking, so this RAM cannot be given to other programs while it is loaded.'
+        : 'The runtime keeps a copy of the weights in RAM.',
+      fix: ['LM Studio: in the model\'s load settings, try turning off "Keep Model in Memory", then compare with llm-doctor again.',
+        'How much this frees has not been measured yet.'] };
   },
 
   function bigContext(s) {

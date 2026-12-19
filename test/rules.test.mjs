@@ -2,7 +2,8 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { diagnose, otherVramGB } from '../src/rules.mjs';
 import { largestFittingCtx } from '../src/doctor.mjs';
-import { pickBest } from '../src/tune.mjs';
+import { pickBest, parseContexts, tuneBudgetGB } from '../src/tune.mjs';
+import { parseEngine, blockCount, gpuShare, gpuRatio, engineFor } from '../src/engine.mjs';
 import { parseNum } from '../src/util.mjs';
 
 // A machine like the one this was first measured on: RTX 4070 Laptop (8 GB), 16 GB RAM.
@@ -16,7 +17,8 @@ const base = (over = {}) => ({
   models: [],
   ...over,
 });
-const lm = (ctx, gpuGB, extra = {}) => ({ runtime: 'lmstudio', key: 'qwen-9b', ctx, est: { gpuGB, totalGB: gpuGB }, ...extra });
+const FULL = { onGpu: 33, total: 33, percent: 100 };
+const lm = (ctx, gpuGB, extra = {}) => ({ runtime: 'lmstudio', key: 'qwen-9b', ctx, est: { gpuGB, totalGB: gpuGB }, share: FULL, ...extra });
 const levels = (f) => f.map((x) => `${x.level}:${x.title}`);
 
 test('a model that fits gets an ok and nothing else', () => {
@@ -24,12 +26,66 @@ test('a model that fits gets an ok and nothing else', () => {
   assert.deepEqual(f.map((x) => x.level), ['ok']);
 });
 
-test('32K context on an 8 GB card is caught, with a context that fits', () => {
+test('32K context on an 8 GB card is a warning, with a context that fits', () => {
   const f = diagnose(base({ gpu: { ...base().gpu, vramUsedGB: 7.5 }, models: [lm(32768, 8.39, { fitCtx: 8192 })] }));
-  assert.equal(f[0].level, 'error');
-  assert.match(f[0].title, /does not fit/);
+  assert.equal(f[0].level, 'warn');
+  assert.match(f[0].title, /tight fit/);
   assert.match(f[0].fix[0], /-c 8192 --gpu max/);
   assert.ok(!levels(f).some((l) => l.startsWith('info') && l.includes('32768')), 'no duplicate big-context note');
+});
+
+test('a model split between GPU and CPU is an error, even when all of it would fit', () => {
+  const half = { onGpu: 17, total: 33, percent: 52 };
+  const s = base({ gpu: { ...base().gpu, vramUsedGB: 5 }, models: [lm(8192, 7.16, { share: half, heldGB: 3.86 })] });
+  const f = diagnose(s);
+  assert.equal(f[0].level, 'error');
+  assert.match(f[0].title, /only 17 of 33 layers are on the GPU/);
+  assert.match(f[0].fix[0], /-c 8192 --gpu max/);
+  assert.ok(!f.some((x) => x.level === 'ok'));
+});
+
+test('a split that cannot be read is never called fine', () => {
+  const f = diagnose(base({ models: [lm(8192, 7.0, { share: null })] }));
+  assert.ok(!f.some((x) => x.level === 'ok'));
+  assert.match(f[0].title, /could not see how it was loaded/);
+});
+
+test('far over the VRAM is an error', () => {
+  assert.equal(diagnose(base({ models: [lm(131072, 13, { fitCtx: 8192 })] }))[0].level, 'error');
+});
+
+test('engine settings from a llama-server command line', () => {
+  const e = parseEngine('"C:\\Program Files\\x\\llama-server.exe" --model "C:\\My Models\\a\\m.gguf" --ctx-size 8192 --n-gpu-layers 17 --load-mode mmap+mlock');
+  assert.deepEqual(e, { path: 'C:\\My Models\\a\\m.gguf', gpuLayers: 17, ctx: 8192, locked: true });
+  assert.equal(parseEngine('llama-server --model a.gguf --n-gpu-layers auto'), null);
+});
+
+test('layer count from a GGUF header, and the share on the GPU', () => {
+  const n = Buffer.alloc(8); n.writeUInt32LE(4, 0); n.writeUInt32LE(32, 4);
+  assert.equal(blockCount(Buffer.concat([Buffer.from('GGUF....qwen.block_count'), n])), 32);
+  assert.equal(blockCount(Buffer.from('not a model')), null);
+  assert.deepEqual(gpuShare(999999, 32), FULL);
+  assert.equal(gpuRatio(FULL), 'max');
+  assert.equal(gpuRatio(gpuShare(17, 32)), '0.515');
+  assert.equal(gpuRatio(gpuShare(0, 32)), 'off');
+  assert.equal(gpuRatio(null), null);
+});
+
+test('engineFor matches by file, and gives up when it cannot tell two apart', () => {
+  const a = { path: 'C:\\m\\p\\x.gguf', ctx: 4096 }, b = { ...a, ctx: 8192 };
+  assert.equal(engineFor([a], { path: 'p/x.gguf', ctx: 1 }), a);
+  assert.equal(engineFor([a, b], { path: 'p/x.gguf', ctx: 8192 }), b);
+  assert.equal(engineFor([a, { ...a }], { path: 'p/x.gguf', ctx: 4096 }), null);
+});
+
+test('--ctx values are checked', () => {
+  assert.deepEqual(parseContexts('4096, 8192,4096'), [4096, 8192]);
+  for (const bad of ['abc', '', undefined, '4096,', '12', '-5', '4096.5']) assert.throws(() => parseContexts(bad), /--ctx needs/);
+});
+
+test('tune: on the test laptop 8K is roomy and 32K is a tight fit', () => {
+  const budget = tuneBudgetGB({ vramTotalGB: 8, vramUsedGB: 0.9 });
+  assert.ok(7.16 <= budget && 8.39 > budget);
 });
 
 test('no context fits: suggest a smaller quantization', () => {
@@ -89,10 +145,10 @@ test('pickBest prefers the longest context within 10% of the fastest', () => {
   assert.equal(pickBest([{ ctx: 4096, error: 'x' }]), null);
 });
 
-test('pickBest never recommends a setting that overflows VRAM when another one fits', () => {
-  const r = [{ ctx: 8192, tps: 38 }, { ctx: 16384, tps: 37 }, { ctx: 32768, tps: 37.5, overflows: true }];
+test('pickBest only recommends a tight fit when nothing else ran, and then the shortest', () => {
+  const r = [{ ctx: 8192, tps: 38 }, { ctx: 16384, tps: 37 }, { ctx: 32768, tps: 37.5, tight: true }];
   assert.equal(pickBest(r).ctx, 16384);
-  assert.equal(pickBest([{ ctx: 32768, tps: 10, overflows: true }]).ctx, 32768, 'unless nothing else ran');
+  assert.equal(pickBest([{ ctx: 8192, tps: 40, tight: true }, { ctx: 32768, tps: 40, tight: true }]).ctx, 8192);
 });
 
 test('longPrompt is about the size asked for, and unique per salt', async () => {

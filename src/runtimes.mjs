@@ -39,6 +39,7 @@ export const lmstudio = {
       runtime: 'lmstudio',
       key: m.modelKey,
       id: m.identifier,
+      path: m.path,
       quant: m.quantization?.name,
       sizeGB: m.sizeBytes / 2 ** 30,
       ctx: m.contextLength,
@@ -68,15 +69,16 @@ export const lmstudio = {
     return Number.isFinite(totalGB) ? { gpuGB: Number.isFinite(gpuGB) ? gpuGB : 0, totalGB } : null;
   },
 
-  load(key, { ctx, gpu = 'max', id = 'llm-doctor' } = {}) {
+  load(key, { ctx, gpu = 'max', id = 'llm-doctor', parallel } = {}) {
     const args = ['load', key, '-y', '--identifier', id];
     if (gpu) args.push('--gpu', gpu); // null: let LM Studio choose, as it did before we touched it
     if (ctx) args.push('-c', String(ctx));
+    if (parallel) args.push('--parallel', String(parallel));
     runOrThrow('lms', args);
   },
 
   unload(id) {
-    run('lms', id ? ['unload', id] : ['unload', '--all'], { timeout: 60_000 });
+    run('lms', ['unload', id], { timeout: 60_000 });
   },
 
   async bench(id, maxTokens = 256, prompt = BENCH_PROMPT) {

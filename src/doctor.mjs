@@ -1,7 +1,8 @@
 // Gather a snapshot (the only part that touches the machine), then hand it to the rules.
 import { snapshotSystem } from './system.mjs';
 import { lmstudio, ollama } from './runtimes.mjs';
-import { diagnose, vramBudgetGB } from './rules.mjs';
+import { engines, engineFor, gpuRatio } from './engine.mjs';
+import { diagnose, vramBudgetGB, isSplit } from './rules.mjs';
 
 export const CTX_LADDER = [2048, 4096, 8192, 16384, 32768, 65536, 131072];
 
@@ -25,15 +26,23 @@ export async function snapshot() {
   };
   const models = [];
   if (runtimes.lmstudio.cli) {
-    for (const m of lmstudio.loaded()) models.push({ ...m, est: lmstudio.estimate(m.key, m.ctx) });
+    const loaded = lmstudio.loaded();
+    const running = loaded.length ? engines() : [];
+    for (const m of loaded) {
+      const e = engineFor(running, m);
+      const share = e?.share ?? null;
+      const est = lmstudio.estimate(m.key, m.ctx);
+      const held = isSplit({ share }) ? lmstudio.estimate(m.key, m.ctx, gpuRatio(share)) : est;
+      models.push({ ...m, share, locked: e?.locked, est, heldGB: held?.gpuGB });
+    }
   }
   if (runtimes.ollama.server) models.push(...(await ollama.loaded()));
   const snap = { ...sys, runtimes, models };
 
   // Only for models that do not fit: find the context that would.
   if (snap.gpu) {
-    const budget = vramBudgetGB(snap);
     for (const m of models) {
+      const budget = vramBudgetGB(snap, m);
       if (m.runtime === 'lmstudio' && m.est && m.est.gpuGB > budget) {
         m.fitCtx = largestFittingCtx((c) => lmstudio.estimate(m.key, c), m.maxCtx, budget);
       }
