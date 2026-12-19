@@ -7,7 +7,7 @@
 
 <p align="center">
   <a href="https://github.com/cumalibilgic/llm-doctor/actions/workflows/ci.yml"><img src="https://github.com/cumalibilgic/llm-doctor/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
-  <a href="https://github.com/cumalibilgic/llm-doctor/releases/tag/v0.2.0"><img src="https://img.shields.io/github/v/release/cumalibilgic/llm-doctor?label=release" alt="Release"></a>
+  <a href="https://github.com/cumalibilgic/llm-doctor/releases/latest"><img src="https://img.shields.io/github/v/release/cumalibilgic/llm-doctor?label=release" alt="Release"></a>
   <img src="https://img.shields.io/badge/node-%3E%3D20-brightgreen" alt="Node >=20">
   <img src="https://img.shields.io/badge/dependencies-0-blue" alt="Zero dependencies">
 </p>
@@ -38,6 +38,23 @@ Machine
 1 problem(s), 0 warning(s).
 ```
 
+## Is my speed normal?
+
+`llm-doctor bench` measures your loaded model and compares it with what your graphics card usually reaches with a model of that size:
+
+```
+qwen3.5-9b (LM Studio, 8192 ctx)
+  16.4 tokens/s (16.0–16.5 over 3 runs), first token after 0.46 s, prompt 97 tokens/s
+  ▲ Slow for this GPU: it usually reaches about 34 tokens/s with a model this size, you get 48% of that.
+    → 48% of the model is on the CPU, and every token waits for it. Run "llm-doctor" to see what to change.
+```
+
+With all of it on the GPU, the same model ran at 37.2 tokens/s, and llm-doctor calls that normal.
+
+The usual speed comes from [speeds llama.cpp users measured](https://github.com/ggml-org/llama.cpp/discussions/15013) on the same card,
+scaled to the size of your model, or else from the card's memory bandwidth. It is a yardstick, not a promise. There is no verdict for
+mixture-of-experts models, several GPUs, models under 2 GB, AMD cards, and cards sold with different memory under one name.
+
 ## Why
 
 The same model on the same laptop (RTX 4070, 8 GB) ran at **42 tokens/s** or at **13 tokens/s**.
@@ -52,6 +69,7 @@ Tools like [whichllm](https://github.com/Andyyyy64/whichllm), [llmfit](https://g
 | Capability | Pre-download pickers (`whichllm` / `llmfit` / `llm-checker`) | `llm-doctor` |
 |---|---|---|
 | Suggests models before downloading | Yes | No |
+| Says whether the speed you measure is normal for your GPU | No | **Yes** |
 | Inspects live `llama-server` layers, Flash Attention, KV cache & parallel slots | No | **Yes** |
 | Detects Windows NVIDIA sysmem fallback, battery throttling, & orphan VRAM leaks | No | **Yes** |
 | Applies safe fixes automatically (`fix`) & monitors live (`watch`) | No | **Yes** |
@@ -63,7 +81,7 @@ Tools like [whichllm](https://github.com/Andyyyy64/whichllm), [llmfit](https://g
 |---|---|
 | `llm-doctor` | Checks the machine and every loaded model, and says what to change |
 | `llm-doctor fix` | Applies safe runtime fixes (add `--bench` to measure before/after speedup, `--card=md\|svg` to export it) |
-| `llm-doctor bench` | Measures the loaded models: decode & prompt tokens/s (median and spread over 3 runs), TTFT, and GPU clock, power & temp |
+| `llm-doctor bench` | Measures the loaded models and says if that is normal for your GPU: decode & prompt tokens/s (median and spread over 3 runs), TTFT, and GPU clock, power & temp |
 | `llm-doctor bench --card` | Prints a shareable terminal box (`--card`), Markdown table (`--card=md`), or dark SVG card (`--card=svg`) |
 | `llm-doctor tune [model]` | Loads the model at several context lengths, measures each with a ~3,000-token prompt, recommends one and says how to set it |
 | `llm-doctor eval <a> <b>` | Compares two models or quantizations on the same prompts (or `--prompts file`) for speed, VRAM, and answer quality |
@@ -123,7 +141,7 @@ LM Studio: the `lms` command must be on your PATH (run `lms bootstrap` once if i
 
 ## Status and limits
 
-This is v0.2 (see [CHANGELOG.md](CHANGELOG.md)). Be aware:
+This is an early version (see [CHANGELOG.md](CHANGELOG.md)). Be aware:
 
 - Primary hardware testing so far: Windows 11 (RTX 4070 Laptop, RTX 4050 Laptop, AMD RX 6550M) with LM Studio, Ollama, and standalone `llama-server`.
 - Apple Silicon (Metal wired limit + `vm_stat`) and Linux AMD GPUs (`sysfs` / `rocm-smi`) are supported; Intel and Windows AMD/Intel discrete VRAM limits are tracked in [#4](https://github.com/cumalibilgic/llm-doctor/pull/4).

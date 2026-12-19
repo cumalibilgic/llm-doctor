@@ -7,6 +7,7 @@ import { planFixes, applyFixes } from '../src/fix.mjs';
 import { formatBenchCard, formatBenchSvg, formatEvalSvg, pairBenchResults, formatBeforeAfterCard, formatBeforeAfterSvg } from '../src/card.mjs';
 import { evaluateModels, loadEvalPrompts, formatEvalReport, DEFAULT_EVAL_PROMPTS } from '../src/eval.mjs';
 import { watch } from '../src/watch.mjs';
+import { speedLine } from '../src/speed.mjs';
 import { gb, parseCliArgs } from '../src/util.mjs';
 
 const require = createRequire(import.meta.url);
@@ -22,7 +23,7 @@ const HELP = `llm-doctor: find out why your local LLM is slow, and fix it
 Usage:
   llm-doctor              check the machine and the loaded models
   llm-doctor fix          apply safe runtime fixes (prompts before changing anything)
-  llm-doctor bench        measure the speed of the loaded models
+  llm-doctor bench        measure the loaded models and say if that is normal for your GPU
   llm-doctor tune [model] try context lengths for a model and recommend one
   llm-doctor tune [model] --ctx 4096,8192   try only these context lengths
   llm-doctor eval <a> <b> compare two models or quantizations side by side
@@ -169,6 +170,10 @@ try {
         g.powerW && `${Math.round(g.powerW)} W${g.limitW ? ` of at most ${Math.round(g.limitW)} W` : ''}`,
         g.tempC != null && `${Math.round(g.tempC)} °C${g.tempC >= 85 ? ' (hot: may throttle)' : ''}`].filter(Boolean) : [];
       if (parts.length) console.log(dim(`  GPU while measuring: ${parts.join(', ')}${r.onBattery ? ' (on battery)' : ''}`));
+      if (r.speed) {
+        console.log(`  ${ICON[r.speed.verdict === 'normal' ? 'ok' : 'warn']} ${speedLine(r.speed)}.`);
+        for (const x of r.speed.reasons) console.log(`    ${green('→')} ${x}`);
+      }
     }
   } else if (cmd === 'tune') {
     const hasCtx = Object.hasOwn(values, '--ctx');

@@ -1,8 +1,9 @@
 // bench: how fast is what is loaded now. tune: try several settings for one model and keep the best.
 import { lmstudio, ollama, llamacpp, longPrompt, sameLoad, keepAlive, BENCH_PROMPT } from './runtimes.mjs';
-import { gpu as readGpu, onBattery, watchGpu } from './system.mjs';
+import { gpu as readGpu, nvidiaGpus, onBattery, watchGpu } from './system.mjs';
 import { median, gb } from './util.mjs';
-import { engines, engineFor, gpuRatio } from './engine.mjs';
+import { engines, engineFor, gpuRatio, isMoeFile } from './engine.mjs';
+import { judgeSpeed } from './speed.mjs';
 import { FAR_OVER, VRAM_USABLE_FREE } from './rules.mjs';
 import { CTX_LADDER, classifyExtraEngines } from './doctor.mjs';
 
@@ -39,19 +40,27 @@ export async function bench({ log = () => {} } = {}) {
   const out = [];
   const battery = onBattery();
   if (battery) log(ON_BATTERY);
+  const gpu = readGpu(), gpuCount = nvidiaGpus().gpus.length || 1;
+  const judged = (r, model) => {
+    const speed = judgeSpeed({ tps: r.tps, gpu, gpuCount, onBattery: !!battery, tempC: r.gpuLoad?.tempC ?? null, ...model });
+    return speed ? { ...r, speed } : r;
+  };
+  // The size of the weights alone: LM Studio's own number includes the image part of vision models.
+  const weightsOf = (e) => (e ? { weightsGB: e.sizeGB, moe: isMoeFile(e.path), gpuPercent: e.share?.percent ?? null } : {});
   const hasLm = lmstudio.hasCli();
+  const running = engines();
   const loadedLm = hasLm ? lmstudio.loaded() : [];
   if (hasLm) {
     if (loadedLm.length && !(await lmstudio.serverUp())) throw new Error(SERVER_OFF);
     for (const m of loadedLm) {
       log(`Measuring ${m.key} in LM Studio...`);
-      out.push({ runtime: 'LM Studio', model: m.key, ctx: m.ctx, onBattery: battery, ...(await measure(lmstudio, m.id)) });
+      out.push(judged({ runtime: 'LM Studio', model: m.key, ctx: m.ctx, onBattery: battery, ...(await measure(lmstudio, m.id)) }, weightsOf(engineFor(running, m))));
     }
   }
-  const { standalone } = await classifyExtraEngines(engines(), loadedLm, hasLm);
+  const { standalone } = await classifyExtraEngines(running, loadedLm, hasLm);
   for (const m of standalone) {
     log(`Measuring ${m.key} in llama-server...`);
-    out.push({ runtime: 'llama-server', model: m.key, ctx: m.ctx, onBattery: battery, ...(await measure(llamacpp, m)) });
+    out.push(judged({ runtime: 'llama-server', model: m.key, ctx: m.ctx, onBattery: battery, ...(await measure(llamacpp, m)) }, weightsOf(m)));
   }
   if (await ollama.serverUp()) {
     for (const m of await ollama.loaded()) {
@@ -61,7 +70,8 @@ export async function bench({ log = () => {} } = {}) {
       if (!sameLoad(m, after)) {
         throw new Error(`Ollama loaded ${m.key} again with other settings while it was measured, so the result would be wrong. Load the model the way you use it, then try again.`);
       }
-      out.push({ runtime: 'Ollama', model: m.key, ctx: m.ctx, gpuPercent: m.gpuPercent, onBattery: battery, ...speed });
+      out.push(judged({ runtime: 'Ollama', model: m.key, ctx: m.ctx, gpuPercent: m.gpuPercent, onBattery: battery, ...speed },
+        { ...(await ollama.weights(m.key)), gpuPercent: m.gpuPercent }));
     }
   }
   return out;
