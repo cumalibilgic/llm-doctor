@@ -1,5 +1,5 @@
 // bench: how fast is what is loaded now. tune: try several settings for one model and keep the best.
-import { lmstudio, ollama, longPrompt, sameLoad, BENCH_PROMPT } from './runtimes.mjs';
+import { lmstudio, ollama, longPrompt, sameLoad, keepAlive, BENCH_PROMPT } from './runtimes.mjs';
 import { gpu as readGpu, onBattery, watchGpu } from './system.mjs';
 import { median, gb } from './util.mjs';
 import { engines, engineFor, gpuRatio } from './engine.mjs';
@@ -83,30 +83,110 @@ export function parseContexts(text) {
 
 export const TUNE_DEPTH = 3000; // tokens of prompt: fits every context on the ladder, and fills enough to matter
 
+/** The context lengths to try for a model that supports up to `maxCtx`. */
+export function ladderFor(key, contexts, maxCtx) {
+  const tooLong = contexts?.find((c) => maxCtx && c > maxCtx);
+  if (tooLong) throw new Error(`${key} supports at most ${maxCtx} tokens of context, not ${tooLong}.`);
+  if (contexts) return [...contexts].sort((a, b) => a - b);
+  const ladder = CTX_LADDER.filter((c) => c >= 4096 && c <= 32768 && c <= (maxCtx || Infinity));
+  return ladder.length ? ladder : [maxCtx];
+}
+
 /**
- * LM Studio only for now: load the model at each context length (full GPU offload), measure it with
- * a ~3,000-token prompt, and recommend one. Whatever was loaded before is loaded again afterwards.
+ * Which model to tune, and in which runtime: the one asked for, else the loaded one, else the only
+ * one there is. Each runtime is { loaded, downloaded }, both lists of { key }.
+ */
+export function chooseModel(wanted, { lmstudio: lm, ollama: ol }) {
+  const has = (rt, key) => rt?.downloaded.some((m) => m.key === key);
+  if (wanted) {
+    if (has(lm, wanted)) return { runtime: 'lmstudio', key: wanted };
+    const name = [wanted, `${wanted}:latest`].find((k) => has(ol, k)); // Ollama's own short form
+    if (name) return { runtime: 'ollama', key: name };
+    throw new Error(`No downloaded model is called "${wanted}" (see "lms ls" or "ollama list").`);
+  }
+  if (lm?.loaded.length) return { runtime: 'lmstudio', key: lm.loaded[0].key };
+  if (ol?.loaded.length) return { runtime: 'ollama', key: ol.loaded[0].key };
+  const all = [...(lm?.downloaded || []).map((m) => ({ runtime: 'lmstudio', key: m.key })), ...(ol?.downloaded || []).map((m) => ({ runtime: 'ollama', key: m.key }))];
+  if (all.length === 1) return all[0];
+  throw new Error('Say which model to tune: llm-doctor tune <model>  (see "lms ls" or "ollama list")');
+}
+
+/**
+ * Load the model at each context length, measure it with a ~3,000-token prompt, and recommend one.
+ * Whatever the runtime had loaded before is loaded again afterwards.
  */
 export async function tune({ model, contexts, log = () => {} } = {}) {
-  if (!lmstudio.hasCli()) throw new Error('tune needs the LM Studio command line ("lms"). Ollama support is planned.');
+  const runtimes = {
+    lmstudio: lmstudio.hasCli() ? { loaded: lmstudio.loaded(), downloaded: lmstudio.downloaded() } : null,
+    ollama: (await ollama.serverUp()) ? { loaded: await ollama.loaded(), downloaded: await ollama.downloaded() } : null,
+  };
+  if (!runtimes.lmstudio && !runtimes.ollama) throw new Error('tune needs LM Studio (its "lms" command) or a running Ollama.');
+  const { runtime, key } = chooseModel(model, runtimes);
+  const [name, other] = runtime === 'ollama' ? ['Ollama', runtimes.lmstudio] : ['LM Studio', runtimes.ollama];
+  if (other?.loaded.length) log(`${runtime === 'ollama' ? 'LM Studio' : 'Ollama'} has ${other.loaded[0].key} loaded as well. If this one does not fit, unload that one and try again.`);
+  if (onBattery()) log(ON_BATTERY);
+  const { loaded, downloaded } = runtimes[runtime];
+  const results = runtime === 'ollama'
+    ? await tuneOllama({ key, contexts, before: loaded, log })
+    : await tuneLmstudio({ key, contexts, before: loaded, info: downloaded.find((m) => m.key === key), log });
+  results.sort((a, b) => a.ctx - b.ctx);
+  const best = pickBest(results);
+  return { runtime: name, key, depth: TUNE_DEPTH, results, best, command: best && runtime === 'lmstudio' ? `lms load ${key} -c ${best.ctx} --gpu max` : null };
+}
+
+const promptFor = (ctx) => ({ makePrompt: (i) => longPrompt(Math.min(TUNE_DEPTH, ctx - 600), `${ctx}-${i}-${Date.now()}`) });
+const speedLine = (r) => `  ${r.tps.toFixed(1)} tokens/s, first token after ${r.ttft.toFixed(2)} s`;
+
+/**
+ * Ollama gives no estimate, but says how much of a loaded model is on the GPU. Once part of it has
+ * to move to the CPU, a longer context only moves more, so the ladder stops there.
+ */
+async function tuneOllama({ key, contexts, before, log }) {
+  const ladder = ladderFor(key, contexts, await ollama.maxCtx(key));
+  const results = [];
+  let split = false;
+  try {
+    for (const m of before) await ollama.unload(m.id);
+    for (const ctx of ladder) {
+      if (split && !contexts) {
+        results.push({ ctx, tight: true, skipped: true });
+        continue;
+      }
+      log(`Loading ${key} with ${ctx} tokens of context...`);
+      try {
+        const m = await ollama.load(key, { ctx });
+        if (m.ctx !== ctx) throw new Error(`Ollama loaded it with ${m.ctx} tokens of context instead`);
+        split = m.gpuPercent > 0 && m.gpuPercent < 100;
+        const r = await measure(ollama, m, promptFor(ctx));
+        if (!sameLoad(m, (await ollama.loaded()).find((x) => x.id === key))) throw new Error('Ollama loaded it again with other settings meanwhile');
+        results.push({ ctx, gpuPercent: m.gpuPercent, tight: split, ...r });
+        log(`${speedLine(r)}${split ? `, ${100 - m.gpuPercent}% of it on the CPU` : ''}`);
+      } catch (e) {
+        results.push({ ctx, error: e.message.split('\n')[0] });
+        log(`  failed: ${e.message.split('\n')[0]}`);
+      }
+    }
+  } finally {
+    await ollama.unload(key);
+    for (const m of before) {
+      try {
+        const now = await ollama.load(m.id, { ctx: m.ctx, keep: keepAlive(m.expiresAt) });
+        if (!sameLoad(m, now)) log(`${m.key} is loaded again, but ${now.gpuPercent}% of it is on the GPU now; it was ${m.gpuPercent}%.`);
+      } catch { log(`Could not load ${m.key} again.`); }
+    }
+  }
+  return results;
+}
+
+async function tuneLmstudio({ key, contexts, before: loaded, info, log }) {
   if (!(await lmstudio.serverUp())) throw new Error(SERVER_OFF);
   const running = engines();
-  const before = lmstudio.loaded().map((m) => ({ ...m, share: engineFor(running, m)?.share }));
-  const downloaded = lmstudio.downloaded();
-  const key = model || before[0]?.key || (downloaded.length === 1 ? downloaded[0].key : null);
-  if (!key) throw new Error('Say which model to tune: llm-doctor tune <model-key>  (see "lms ls")');
-  const info = downloaded.find((m) => m.key === key);
-  if (!info) throw new Error(`LM Studio has no downloaded model called "${key}" (see "lms ls").`);
-
-  const tooLong = contexts?.find((c) => info.maxCtx && c > info.maxCtx);
-  if (tooLong) throw new Error(`${key} supports at most ${info.maxCtx} tokens of context, not ${tooLong}.`);
-
-  if (onBattery()) log(ON_BATTERY);
+  const before = loaded.map((m) => ({ ...m, share: engineFor(running, m)?.share }));
+  const ladder = ladderFor(key, contexts, info.maxCtx);
   const results = [];
   try {
     for (const m of before) lmstudio.unload(m.id);
     const budget = tuneBudgetGB(readGpu()); // with no LLM loaded, the VRAM in use belongs to others
-    const ladder = contexts || CTX_LADDER.filter((c) => c >= 4096 && c <= 32768 && c <= (info.maxCtx || Infinity));
     const plan = [];
     for (const ctx of ladder) {
       const est = lmstudio.estimate(key, ctx);
@@ -121,9 +201,9 @@ export async function tune({ model, contexts, log = () => {} } = {}) {
       log(`Loading ${key} with ${p.ctx} tokens of context${p.tight ? ' (a tight fit)' : ''}...`);
       try {
         lmstudio.load(key, { ctx: p.ctx, id: 'llm-doctor-tune' });
-        const r = await measure(lmstudio, 'llm-doctor-tune', { makePrompt: (i) => longPrompt(Math.min(TUNE_DEPTH, p.ctx - 600), `${p.ctx}-${i}-${Date.now()}`) });
+        const r = await measure(lmstudio, 'llm-doctor-tune', promptFor(p.ctx));
         results.push({ ...p, ...r });
-        log(`  ${r.tps.toFixed(1)} tokens/s, first token after ${r.ttft.toFixed(2)} s`);
+        log(speedLine(r));
       } catch (e) {
         results.push({ ...p, error: e.message.split('\n')[0] });
         log(`  failed: ${e.message.split('\n')[0]}`);
@@ -137,7 +217,5 @@ export async function tune({ model, contexts, log = () => {} } = {}) {
       try { lmstudio.load(m.key, { ctx: m.ctx, id: m.id, parallel: m.parallel, gpu: gpuRatio(m.share) }); } catch { log(`Could not load ${m.key} again.`); }
     }
   }
-  results.sort((a, b) => a.ctx - b.ctx);
-  const best = pickBest(results);
-  return { key, depth: TUNE_DEPTH, results, best, command: best ? `lms load ${key} -c ${best.ctx} --gpu max` : null };
+  return results;
 }

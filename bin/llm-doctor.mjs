@@ -13,7 +13,7 @@ const HELP = `llm-doctor: find out why your local LLM is slow, and fix it
 Usage:
   llm-doctor              check the machine and the loaded models
   llm-doctor bench        measure the speed of the loaded models
-  llm-doctor tune [model] try context lengths for an LM Studio model and recommend one
+  llm-doctor tune [model] try context lengths for a model and recommend one
   llm-doctor tune [model] --ctx 4096,8192   try only these context lengths
 
 Options:
@@ -86,12 +86,16 @@ try {
       console.log(`\n${bold('Results for')} ${res.key} ${dim(`(measured with a ~${res.depth}-token prompt)`)}`);
       for (const r of res.results) {
         const ctx = `  ${String(r.ctx).padStart(6)} ctx  `;
-        const over = r.tight ? yellow(' tight fit: may slow down with long texts') : '';
-        if (r.skipped) console.log(`${ctx}${dim(`skipped: does not fit in VRAM (needs ~${gb(r.estGB)})`)}`);
+        const over = r.gpuPercent < 100 ? yellow(` ${100 - r.gpuPercent}% on the CPU`) : r.tight ? yellow(' tight fit: may slow down with long texts') : '';
+        if (r.skipped) console.log(`${ctx}${dim(r.estGB ? `skipped: does not fit in VRAM (needs ~${gb(r.estGB)})` : 'skipped: even more of it would run on the CPU')}`);
         else if (r.error) console.log(`${ctx}${red('failed')} ${dim(r.error)}`);
         else console.log(`${ctx}${r.tps.toFixed(1).padStart(6)} tokens/s ${dim(`(${r.tpsMin.toFixed(1)}–${r.tpsMax.toFixed(1)})`)}${over}${r === res.best ? green(' ← recommended') : ''}`);
       }
       if (res.command) console.log(`\nLoad it like this:\n  ${cyan(res.command)}\n${dim('In the LM Studio app: set the same Context Length and GPU Offload to max in the model\'s load settings.')}`);
+      else if (res.best) {
+        console.log(`\nUse it like this:\n  ${cyan(`ollama run ${res.key}`)}, then ${cyan(`/set parameter num_ctx ${res.best.ctx}`)}`);
+        console.log(dim(`In other apps: set the context length (num_ctx) to ${res.best.ctx}. For every model: the OLLAMA_CONTEXT_LENGTH variable.`));
+      }
     }
   } else {
     console.error(`Unknown command "${cmd}".\n\n${HELP}`);
