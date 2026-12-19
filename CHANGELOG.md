@@ -1,11 +1,12 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
 ### Added
 - `bench` says whether the measured speed is normal for your graphics card, and what explains it when it is not (`src/speed.mjs`). It compares with speeds llama.cpp users measured on the same card, or with its memory bandwidth.
 
 ### Changed
+- On npm the package is called `local-llm-doctor`, because `llm-doctor` belongs to another project. The command is still `llm-doctor`.
 - Checks that do not depend on each other run at the same time, and a line says that something is happening meanwhile.
 
 ### Fixed

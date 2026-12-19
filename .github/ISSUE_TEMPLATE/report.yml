@@ -24,7 +24,7 @@ body:
     attributes:
       label: Output / Çıktı
       description: |
-        Load your model as usual, run `npx github:cumalibilgic/llm-doctor`, and paste what it prints.
+        Load your model as usual, run `npx local-llm-doctor`, and paste what it prints.
         Read it first: it shows your model names, and may name the programs using the most RAM.
         / Modelini her zamanki gibi aç, komutu çalıştır ve çıkan yazıyı yapıştır. Önce bir göz at: model ve program adları görünebilir.
       render: text
