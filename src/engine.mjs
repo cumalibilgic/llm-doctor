@@ -22,12 +22,24 @@ export function parseEngine(line) {
   const layers = value('--n-gpu-layers', '--gpu-layers', '-ngl');
   const path = value('--model', '-m');
   if (!path || !/^\d+$/.test(layers ?? '')) return null;
+  const faVal = value('--flash-attn', '-fa');
+  const hasFa = args.includes('--flash-attn') || args.includes('-fa') || args.some((a) => /^(--flash-attn|-fa)=/.test(a));
+  const flashAttn = hasFa
+    ? (faVal && /^(off|false|0)$/i.test(faVal) ? false : faVal && /^(auto)$/i.test(faVal) ? 'auto' : true)
+    : undefined;
+  const kvTypeK = value('--cache-type-k', '-ctk') || null;
+  const kvTypeV = value('--cache-type-v', '-ctv') || null;
+  const kvNoOffload = args.includes('--no-kv-offload') || args.includes('-nkvo');
   return {
     path,
     gpuLayers: Number(layers),
     ctx: Number(value('--ctx-size', '-c')) || undefined,
     loadMode: value('--load-mode') || null,
     locked: args.includes('--mlock') || /mlock/.test(value('--load-mode') || ''),
+    ...(flashAttn !== undefined ? { flashAttn } : {}),
+    ...(kvTypeK ? { kvTypeK } : {}),
+    ...(kvTypeV ? { kvTypeV } : {}),
+    ...(kvNoOffload ? { kvOffload: false } : {}),
   };
 }
 

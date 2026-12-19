@@ -79,11 +79,12 @@ export function onBattery() {
   return parseOnBattery(out);
 }
 
-/** Lines of "clock, power draw, power limit" to the median of each; null where the driver says [N/A]. */
+/** Lines of "clock, power draw, power limit[, temp C]" to the median of each; null where the driver says [N/A]. */
 export function parseGpuSamples(text) {
-  const rows = text.split(/\r?\n/).map((l) => l.split(',')).filter((r) => r.length === 3).map((r) => r.map(parseNum));
+  const rows = text.split(/\r?\n/).map((l) => l.split(',')).filter((r) => r.length === 3 || r.length === 4).map((r) => r.map(parseNum));
   const mid = (i) => { const xs = rows.map((r) => r[i]).filter(Number.isFinite); return xs.length ? median(xs) : null; };
-  const load = { clockMHz: mid(0), powerW: mid(1), limitW: mid(2) };
+  const tempC = mid(3);
+  const load = { clockMHz: mid(0), powerW: mid(1), limitW: mid(2), ...(tempC !== null ? { tempC } : {}) };
   return load.clockMHz === null && load.powerW === null ? null : load;
 }
 
@@ -92,7 +93,7 @@ export function parseGpuSamples(text) {
  * GPU always runs slowly. Returns a function that stops watching and gives the medians, or null.
  */
 export function watchGpu() {
-  const p = spawn('nvidia-smi', ['--id=0', '--query-gpu=clocks.gr,power.draw,enforced.power.limit',
+  const p = spawn('nvidia-smi', ['--id=0', '--query-gpu=clocks.gr,power.draw,enforced.power.limit,temperature.gpu',
     '--format=csv,noheader,nounits', '--loop-ms=500'], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
   let text = '';
   p.on('error', () => {}); // no nvidia-smi: there is nothing to watch

@@ -20,7 +20,15 @@ async function measure(rt, id, { makePrompt = (i) => `Run ${Date.now()}-${i}. ${
     for (let i = 0; i < runs; i++) results.push(await rt.bench(id, 256, makePrompt(i)));
   } finally { gpuLoad = stop(); }
   const tps = results.map((r) => r.tps);
-  return { tps: median(tps), tpsMin: Math.min(...tps), tpsMax: Math.max(...tps), ttft: median(results.map((r) => r.ttft)), gpuLoad };
+  const promptSpeeds = results.map((r) => r.promptTps).filter(Number.isFinite);
+  return {
+    tps: median(tps),
+    tpsMin: Math.min(...tps),
+    tpsMax: Math.max(...tps),
+    ttft: median(results.map((r) => r.ttft)),
+    ...(promptSpeeds.length ? { promptTps: median(promptSpeeds) } : {}),
+    gpuLoad,
+  };
 }
 
 const SERVER_OFF = 'The LM Studio server is off. Start it, then try again: lms server start';
