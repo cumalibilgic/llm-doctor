@@ -22,32 +22,19 @@ export function planFixes(snap) {
       const fitsAtCurrent = !snap.gpu || !m.est || m.est.gpuGB <= budget;
       const targetCtx = fitsAtCurrent ? m.ctx : m.fitCtx;
       const split = isSplit(m);
-      const parallelTooHigh = m.parallel > 1;
 
       if ((split || !fitsAtCurrent) && targetCtx) {
-        const dropParallel = parallelTooHigh ? 1 : undefined;
         actions.push({
           kind: 'lms-reload',
           key: m.key,
           id: m.id,
           ctx: targetCtx,
           gpu: 'max',
-          ...(dropParallel ? { parallel: dropParallel } : {}),
+          ...(m.parallel ? { parallel: m.parallel } : {}), // keep the user's own setting
           reason: split
             ? `Put all layers of ${m.key} on the GPU (${targetCtx} ctx)`
             : `Reload ${m.key} at ${targetCtx} ctx so it fits in VRAM`,
-          command: `lms load ${m.key} -c ${targetCtx}${dropParallel ? ' --parallel 1' : ''} --gpu max`,
-        });
-      } else if (parallelTooHigh && m.ctx) {
-        actions.push({
-          kind: 'lms-reload',
-          key: m.key,
-          id: m.id,
-          ctx: m.ctx,
-          gpu: 'max',
-          parallel: 1,
-          reason: `Reduce parallel slots of ${m.key} from ${m.parallel} to 1 to free KV cache VRAM`,
-          command: `lms load ${m.key} -c ${m.ctx} --parallel 1 --gpu max`,
+          command: `lms load ${m.key} -c ${targetCtx}${m.parallel ? ` --parallel ${m.parallel}` : ''} --gpu max`,
         });
       }
     } else if (m.runtime === 'ollama' && m.gpuPercent < 100 && snap.gpu?.vendor === 'nvidia') {

@@ -90,6 +90,7 @@ export async function snapshot() {
       ...(e?.kvTypeK ? { kvTypeK: e.kvTypeK } : {}),
       ...(e?.kvTypeV ? { kvTypeV: e.kvTypeV } : {}),
       ...(e?.kvOffload === false ? { kvOffload: false } : {}),
+      ...(e?.kvUnified !== undefined ? { kvUnified: e.kvUnified } : {}),
       est,
       heldGB,
     });

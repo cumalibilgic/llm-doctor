@@ -327,13 +327,19 @@ test('multi-GPU: picks the NVIDIA GPU with the most VRAM and lists all', () => {
   assert.deepEqual(parseNvidiaGpus(''), { primary: null, gpus: [] });
 });
 
-test('LM Studio parallel slots > 1 warns when overflowing and informs when fitting', () => {
-  const fit = diagnose(base({ models: [lm(4096, 6.95, { parallel: 4 })] })).find((x) => /parallel slots/.test(x.title));
-  assert.equal(fit.level, 'info');
-  assert.match(fit.fix[0], /--parallel 1/);
-  const over = diagnose(base({ models: [lm(8192, 8.5, { parallel: 4, fitCtx: 4096 })] })).find((x) => /parallel slots/.test(x.title));
-  assert.equal(over.level, 'warn');
-  assert.ok(!diagnose(base({ models: [lm(4096, 6.95, { parallel: 1 })] })).some((x) => /parallel slots/.test(x.title)));
+test('parallel slots are only mentioned when they do not share one KV cache', () => {
+  const found = (over) => diagnose(base({ models: [lm(4096, 6.95, over)] })).find((x) => /parallel slots/.test(x.title));
+  assert.equal(found({ parallel: 4, kvUnified: true }), undefined);
+  assert.equal(found({ parallel: 4 }), undefined); // unknown: better silent than wrong
+  assert.equal(found({ parallel: 1, kvUnified: false }), undefined);
+  assert.equal(found({ parallel: 4, kvUnified: false }).level, 'info');
+});
+
+test('parseEngine reads whether the KV cache is unified', () => {
+  const unified = (flag) => parseEngine(`llama-server -m a.gguf -ngl 33 ${flag}`).kvUnified;
+  assert.equal(unified('--kv-unified'), true);
+  assert.equal(unified('--no-kv-unified'), false);
+  assert.equal(unified(''), undefined);
 });
 
 test('modelAlsoInRam sums multiple matching engine processes', () => {

@@ -219,19 +219,15 @@ const rules = [
         'Measured with a 9B model fully on the GPU: 6.2 GB of RAM before, 1.5 GB after, at the same speed.'] : [] };
   },
 
+  // With a unified KV cache (LM Studio's default) the slots share one pool, so more of them cost next to
+  // nothing: 1 and 4 slots of a 9B model at 32K held 4.77 and 4.84 GB of VRAM. Only speak up when it is off.
   function parallelSlots(s) {
-    return s.models.filter((m) => m.runtime === 'lmstudio' && m.parallel > 1).map((m) => {
-      const over = !!(s.gpu && m.est && m.est.gpuGB > vramBudgetGB(s, m));
-      return {
-        level: over ? 'warn' : 'info',
-        title: `${m.key} reserves KV cache for ${m.parallel} parallel slots`,
-        why: `Each parallel slot reserves its own context memory up front, multiplying KV cache VRAM by ${m.parallel}.`,
-        fix: [
-          ...(m.ctx ? [`Set parallel slots to 1 if you run one chat at a time: lms load ${m.key} -c ${m.ctx} --parallel 1 --gpu max`] : []),
-          'In the LM Studio app: lower Max Concurrent Predictions (Parallel) to 1 in the model\'s load settings.',
-        ],
-      };
-    });
+    return s.models.filter((m) => m.runtime === 'lmstudio' && m.parallel > 1 && m.kvUnified === false).map((m) => ({
+      level: 'info',
+      title: `${m.key} does not share its context memory between its ${m.parallel} parallel slots`,
+      why: 'Unified KV Cache is off, so each slot gets its own fixed part of the memory, used or not.',
+      fix: ['In the LM Studio app: turn on "Unified KV Cache" in the model\'s load settings, or set Max Concurrent Predictions to 1 if you run one chat at a time.'],
+    }));
   },
 
   function orphanEngine(s) {
