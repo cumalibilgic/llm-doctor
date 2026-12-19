@@ -5,8 +5,21 @@ import { run, toGB, parseNum, median } from './util.mjs';
 
 const isWin = process.platform === 'win32';
 
+/**
+ * RAM macOS can hand out at once, from `vm_stat`, in bytes; null when it cannot be read. Pages count
+ * as "inactive" when they hold files that were read earlier: they are given up when a program needs them.
+ */
+export function parseVmStat(text) {
+  const pageSize = Number(text?.match(/page size of (\d+) bytes/)?.[1]);
+  const pages = ['free', 'inactive', 'speculative'].map((k) => Number(text?.match(new RegExp(`^Pages ${k}:\\s+(\\d+)`, 'm'))?.[1]));
+  const bytes = pageSize * pages.reduce((a, b) => a + b, 0);
+  return Number.isFinite(bytes) ? bytes : null;
+}
+
 export function ram() {
-  return { totalGB: toGB(os.totalmem()), freeGB: toGB(os.freemem()) };
+  // On macOS os.freemem() counts only untouched pages, which is close to zero on a healthy Mac.
+  const mac = process.platform === 'darwin' ? parseVmStat(run('vm_stat', [])) : null;
+  return { totalGB: toGB(os.totalmem()), freeGB: toGB(mac ?? os.freemem()) };
 }
 
 /** NVIDIA GPU through nvidia-smi; null when there is none (or no driver tools). */
