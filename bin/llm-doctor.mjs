@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 import { createRequire } from 'node:module';
-import { doctor } from '../src/doctor.mjs';
+import { doctor, snapshot } from '../src/doctor.mjs';
 import { bench, tune, parseContexts } from '../src/tune.mjs';
+import { planFixes, applyFixes } from '../src/fix.mjs';
+import { formatBenchCard } from '../src/card.mjs';
 import { gb, parseCliArgs } from '../src/util.mjs';
 
 const require = createRequire(import.meta.url);
@@ -16,18 +18,22 @@ const HELP = `llm-doctor: find out why your local LLM is slow, and fix it
 
 Usage:
   llm-doctor              check the machine and the loaded models
+  llm-doctor fix          apply safe runtime fixes (prompts before changing anything)
   llm-doctor bench        measure the speed of the loaded models
   llm-doctor tune [model] try context lengths for a model and recommend one
   llm-doctor tune [model] --ctx 4096,8192   try only these context lengths
 
 Options:
-  --json     machine-readable output
-  --version  show version
-  --help     this text`;
+  --card[=md]  print a shareable benchmark card (terminal box or Markdown)
+  --yes, -y    apply fixes without prompting
+  --json       machine-readable output
+  --version    show version
+  --help       this text`;
 
 const parsed = parseCliArgs(process.argv.slice(2), {
-  flags: ['--json', '--help', '-h', '--version', '-v'],
+  flags: ['--json', '--help', '-h', '--version', '-v', '--yes', '-y'],
   valueFlags: ['--ctx'],
+  optionalValueFlags: ['--card'],
 });
 const json = parsed.flags.has('--json');
 const { cmd, positional, values, unknown } = parsed;
@@ -82,11 +88,43 @@ try {
     if (json) console.log(JSON.stringify({ snap, findings }, null, 2));
     else { printSystem(snap); printFindings(findings, snap.models.length); }
     process.exitCode = findings.some((f) => f.level === 'error') ? 1 : 0;
+  } else if (cmd === 'fix') {
+    const { snap, findings } = await doctor();
+    const actions = planFixes(snap);
+    if (!actions.length) {
+      if (json) console.log(JSON.stringify({ actions: [], applied: [], findings }, null, 2));
+      else console.log(green('No automatic runtime fixes are needed right now.'));
+    } else if (json && !parsed.flags.has('--yes') && !parsed.flags.has('-y')) {
+      console.log(JSON.stringify({ actions, applied: [], findings }, null, 2));
+    } else {
+      const applied = await applyFixes(actions, {
+        yes: parsed.flags.has('--yes') || parsed.flags.has('-y'),
+        log,
+      });
+      const after = applied.some((a) => a.status === 'applied') ? await doctor() : null;
+      if (json) {
+        console.log(JSON.stringify({ actions, applied, ...(after ? { after } : {}) }, null, 2));
+      } else {
+        for (const a of applied) {
+          const badge = a.status === 'applied' ? green('✔') : a.status === 'skipped' ? dim('–') : red('✖');
+          console.log(`${badge} ${a.reason}${a.error ? ` (${a.error})` : ''}`);
+        }
+        if (after) {
+          console.log();
+          printSystem(after.snap);
+          printFindings(after.findings, after.snap.models.length);
+        }
+      }
+    }
   } else if (cmd === 'bench') {
     const res = await bench({ log });
     if (json) console.log(JSON.stringify(res, null, 2));
     else if (!res.length) console.log('No loaded model to measure. Load one in LM Studio or Ollama first.');
-    else for (const r of res) {
+    else if (parsed.flags.has('--card')) {
+      const snap = await snapshot();
+      const fmt = values['--card'] === 'md' ? 'md' : 'text';
+      console.log(formatBenchCard(snap, res, { format: fmt }));
+    } else for (const r of res) {
       console.log(`${bold(r.model)} ${dim(`(${r.runtime}, ${r.ctx ?? '?'} ctx)`)}`);
       const promptNote = r.promptTps ? `, prompt ${Math.round(r.promptTps)} tokens/s` : '';
       console.log(`  ${bold(r.tps.toFixed(1))} tokens/s ${dim(`(${r.tpsMin.toFixed(1)}–${r.tpsMax.toFixed(1)} over 3 runs)`)}, first token after ${r.ttft.toFixed(2)} s${promptNote}`);

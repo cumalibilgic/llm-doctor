@@ -56,9 +56,10 @@ export const median = (xs) => {
  * Parse CLI flags and positional args. Supports both `--flag val` and `--flag=val`.
  * Returns `{ cmd, positional, flags, values, unknown }`.
  */
-export function parseCliArgs(argv, { flags = [], valueFlags = [] } = {}) {
+export function parseCliArgs(argv, { flags = [], valueFlags = [], optionalValueFlags = [] } = {}) {
   const flagSet = new Set(flags);
   const valueSet = new Set(valueFlags);
+  const optionalSet = new Set(optionalValueFlags);
   const parsedFlags = new Set();
   const values = {};
   const positional = [];
@@ -71,6 +72,9 @@ export function parseCliArgs(argv, { flags = [], valueFlags = [] } = {}) {
       const name = eq >= 0 ? a.slice(0, eq) : a;
       if (valueSet.has(name)) {
         values[name] = eq >= 0 ? a.slice(eq + 1) : argv[++i];
+      } else if (optionalSet.has(name)) {
+        parsedFlags.add(name);
+        if (eq >= 0) values[name] = a.slice(eq + 1);
       } else if (flagSet.has(name) && eq < 0) {
         parsedFlags.add(name);
       } else {
