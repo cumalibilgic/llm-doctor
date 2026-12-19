@@ -1,7 +1,7 @@
 // Gather a snapshot (the only part that touches the machine), then hand it to the rules.
 import { snapshotSystem, processVramGB } from './system.mjs';
 import { lmstudio, ollama, llamacpp } from './runtimes.mjs';
-import { engines, engineFor, gpuRatio, llamaServerUrl } from './engine.mjs';
+import { enginesAsync, engineFor, gpuRatio, llamaServerUrl } from './engine.mjs';
 import { diagnose, vramBudgetGB, isSplit } from './rules.mjs';
 
 export const CTX_LADDER = [2048, 4096, 8192, 16384, 32768, 65536, 131072];
@@ -63,15 +63,15 @@ export async function classifyExtraEngines(running, loadedLm, hasLmCli, { getPro
 }
 
 export async function snapshot() {
-  const sys = snapshotSystem();
+  const [sys, lm, ollamaUp, running] = await Promise.all([
+    snapshotSystem(), lmstudio.status(), ollama.serverUp(), enginesAsync()]);
+  const loadedLm = lm.loaded;
   const runtimes = {
-    lmstudio: { cli: lmstudio.hasCli(), server: await lmstudio.serverUp() },
-    ollama: { server: await ollama.serverUp() },
+    lmstudio: { cli: lm.cli, server: lm.server },
+    ollama: { server: ollamaUp },
     llamacpp: { server: false },
   };
   const models = [];
-  const running = engines();
-  const loadedLm = runtimes.lmstudio.cli ? lmstudio.loaded() : [];
 
   for (const m of loadedLm) {
     const e = engineFor(running, m);

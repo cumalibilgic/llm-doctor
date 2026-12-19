@@ -1,4 +1,4 @@
-import { spawnSync } from 'node:child_process';
+import { spawnSync, execFile } from 'node:child_process';
 
 const GiB = 2 ** 30;
 export const toGB = (bytes) => bytes / GiB;
@@ -12,6 +12,14 @@ export function run(cmd, args, { timeout = 60_000, withStderr = false } = {}) {
   const r = spawnSync(cmd, args, { encoding: 'utf8', timeout, windowsHide: true });
   if (r.error || r.status !== 0) return null;
   return withStderr ? `${r.stdout}\n${r.stderr}` : r.stdout;
+}
+
+/** Like run(), but without blocking, so that independent questions can be asked at the same time. */
+export function runAsync(cmd, args, { timeout = 60_000 } = {}) {
+  return new Promise((resolve) => {
+    execFile(cmd, args, { encoding: 'utf8', timeout, windowsHide: true, maxBuffer: 16 << 20 },
+      (error, stdout) => resolve(error ? null : stdout));
+  });
 }
 
 /** Like run(), but throws with the program's own message: for steps the user asked for. */

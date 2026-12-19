@@ -2,7 +2,7 @@
 import os from 'node:os';
 import { readFileSync, readdirSync } from 'node:fs';
 import { spawn } from 'node:child_process';
-import { run, toGB, parseNum, median } from './util.mjs';
+import { run, runAsync, toGB, parseNum, median } from './util.mjs';
 
 const isWin = process.platform === 'win32';
 const isMac = process.platform === 'darwin';
@@ -59,11 +59,10 @@ export function parseNvidiaGpus(text) {
   return { primary, gpus };
 }
 
+const NVIDIA_QUERY = ['nvidia-smi', ['--query-gpu=name,memory.total,memory.used', '--format=csv,noheader,nounits']];
+
 /** NVIDIA GPU(s) through nvidia-smi; null when there is none (or no driver tools). */
-export function nvidiaGpus() {
-  const out = run('nvidia-smi', ['--query-gpu=name,memory.total,memory.used', '--format=csv,noheader,nounits']);
-  return parseNvidiaGpus(out);
-}
+export const nvidiaGpus = () => parseNvidiaGpus(run(...NVIDIA_QUERY));
 
 /** Parse `pmset -g batt` output on macOS. */
 export function parseMacBattery(text) {
@@ -274,8 +273,8 @@ export function topProcesses(n = 5) {
 }
 
 /** Collect battery, shared GPU usage and top processes in a single PowerShell invocation. */
-function winSnapshotMetrics() {
-  const out = run('powershell', ['-NoProfile', '-Command', `
+async function winSnapshotMetrics() {
+  const out = await runAsync('powershell', ['-NoProfile', '-Command', `
     try { Add-Type -AssemblyName System.Windows.Forms; 'BAT|' + [System.Windows.Forms.SystemInformation]::PowerStatus.PowerLineStatus } catch {}
     (Get-Counter '\\GPU Adapter Memory(*)\\Shared Usage' -EA 0).CounterSamples | % { 'SHR|' + $_.CookedValue }
     Get-Process | % { 'PRC|' + $_.ProcessName + '|' + $_.WorkingSet64 }
@@ -291,12 +290,11 @@ function winSnapshotMetrics() {
   };
 }
 
-export function snapshotSystem() {
-  const nv = nvidiaGpus();
+export async function snapshotSystem() {
+  const [nvidia, win] = await Promise.all([runAsync(...NVIDIA_QUERY), isWin ? winSnapshotMetrics() : null]);
+  const nv = parseNvidiaGpus(nvidia);
   const primary = nv.primary ?? macGpu() ?? linuxAmdGpu();
-  const extra = isWin
-    ? winSnapshotMetrics()
-    : { onBattery: onBattery(), sharedGpu: null, processes: topProcesses() };
+  const extra = win ?? { onBattery: onBattery(), sharedGpu: null, processes: topProcesses() };
   return {
     platform: process.platform,
     ram: ram(),

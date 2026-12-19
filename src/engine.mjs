@@ -2,7 +2,7 @@
 // LM Studio's CLI reports the context length but not how many layers went to the GPU.
 import { openSync, readSync, closeSync, statSync } from 'node:fs';
 import { basename } from 'node:path';
-import { run } from './util.mjs';
+import { run, runAsync } from './util.mjs';
 
 /** Split a command line into arguments, honouring double quotes (paths with spaces). */
 export function splitArgs(line) {
@@ -135,12 +135,16 @@ export function llamaServerUrl(e) {
   return `http://${host}:${e?.port || 8080}`;
 }
 
+const LIST_ENGINES = process.platform === 'win32'
+    ? ['powershell', ['-NoProfile', '-Command',
+      "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-CimInstance Win32_Process -Filter \"Name='llama-server.exe'\" | % { [string]$_.ProcessId + ' ' + $_.CommandLine }"]]
+    : ['ps', ['-axo', 'pid=,args=']];
+
 /** Every running llama-server, with its GPU share when the model file could be read. */
-export function engines() {
-  const out = process.platform === 'win32'
-    ? run('powershell', ['-NoProfile', '-Command',
-      "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-CimInstance Win32_Process -Filter \"Name='llama-server.exe'\" | % { [string]$_.ProcessId + ' ' + $_.CommandLine }"])
-    : run('ps', ['-axo', 'pid=,args=']);
+export const engines = () => parseEngines(run(...LIST_ENGINES));
+export const enginesAsync = async () => parseEngines(await runAsync(...LIST_ENGINES));
+
+function parseEngines(out) {
   return (out || '').split(/\r?\n/).filter((l) => l.includes('llama-server')).map(parseProcess).filter(Boolean)
     .map((e) => {
       const sizeGB = fileSizeGB(e.path);
