@@ -1,0 +1,48 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+# A newer push to the same branch makes the older run pointless.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.os }}, Node ${{ matrix.node }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, node: 20 } # the oldest version package.json allows
+          - { os: ubuntu-latest, node: 24 }
+          - { os: windows-latest, node: 24 }
+          - { os: macos-latest, node: 24 }
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+      - run: npm test
+      - run: node bin/llm-doctor.mjs --help
+      # The runners have no GPU, LM Studio or Ollama: llm-doctor must say so and exit with 1, not crash.
+      - name: Run on a machine without a runtime
+        run: |
+          code=0
+          node bin/llm-doctor.mjs --json > report.json || code=$?
+          cat report.json
+          test "$code" -eq 1
+          node -e "const r = JSON.parse(require('fs').readFileSync('report.json', 'utf8')); if (r.findings[0].title !== 'No local LLM runtime found' || !(r.snap.ram.totalGB > 0) || !r.snap.processes.length) process.exit(1)"

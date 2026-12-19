@@ -84,13 +84,13 @@ This is v0.1. Be aware:
 
 ## Roadmap
 
-- v0.2: Ollama tested, Linux and macOS memory, AMD GPUs, CI on three platforms
+- v0.2: Ollama tested, Linux and macOS memory, AMD GPUs
 - v0.3: `llm-doctor eval`: is Q4 as good as Q8 *on your tasks*? Quality, speed and memory side by side
 - v0.4: a shareable before/after card
 
 ## Contributing
 
-`npm test` runs the rule tests; they need no GPU and no runtime. A run of `llm-doctor --json` from
+`npm test` runs the tests; they need no GPU and no runtime, and CI runs them on Windows, Linux and macOS. A run of `llm-doctor --json` from
 your machine, attached to an issue, is the most useful contribution right now.
 
 MIT licensed.
