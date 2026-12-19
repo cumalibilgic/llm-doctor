@@ -2,11 +2,14 @@
 
 <p align="center">
   <b>Your local LLM is slow. Find out why, measure it, and fix it, with one command.</b><br>
-  For LM Studio and Ollama. No dependencies, nothing to configure.
+  For LM Studio, Ollama, and standalone <code>llama-server</code>. Zero dependencies, nothing to configure.
 </p>
 
 <p align="center">
   <a href="https://github.com/cumalibilgic/llm-doctor/actions/workflows/ci.yml"><img src="https://github.com/cumalibilgic/llm-doctor/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/cumalibilgic/llm-doctor/releases/tag/v0.2.0"><img src="https://img.shields.io/github/v/release/cumalibilgic/llm-doctor?label=release" alt="Release"></a>
+  <img src="https://img.shields.io/badge/node-%3E%3D20-brightgreen" alt="Node >=20">
+  <img src="https://img.shields.io/badge/dependencies-0-blue" alt="Zero dependencies">
 </p>
 
 <p align="center">
@@ -42,10 +45,17 @@ The only difference was how much of the model was on the GPU: all of it, or half
 easy to miss once the model is loaded. Very long contexts, other programs holding VRAM, and Windows
 moving GPU memory into system RAM can slow a model down too.
 
-Tools like [whichllm](https://github.com/Andyyyy64/whichllm) and
+Tools like [whichllm](https://github.com/Andyyyy64/whichllm), [llmfit](https://github.com/AlexsJones/llmfit), and
 [llm-checker](https://github.com/signerless/llm-checker) answer *"which model will fit?"* before you download.
-llm-doctor answers *"why is the model I am running slow, and what do I change?"*, by looking at
-the setup you actually have and measuring it.
+**llm-doctor** is `brew doctor` for local LLMs — it answers *"why is the model I am running slow, and what do I change?"*, by inspecting your live engine and hardware.
+
+| Capability | Pre-download pickers (`whichllm` / `llmfit` / `llm-checker`) | `llm-doctor` |
+|---|---|---|
+| Suggests models before downloading | Yes | No |
+| Inspects live `llama-server` layers, Flash Attention, KV cache & parallel slots | No | **Yes** |
+| Detects Windows NVIDIA sysmem fallback, battery throttling, & orphan VRAM leaks | No | **Yes** |
+| Applies safe fixes automatically (`fix`) & monitors live (`watch`) | No | **Yes** |
+| Empirically tunes context (`tune`), benchmarks GPU load (`bench`), & compares quants (`eval`) | Partial | **Yes** |
 
 ## Commands
 
@@ -60,6 +70,14 @@ the setup you actually have and measuring it.
 | `llm-doctor watch` | Monitors RAM, VRAM, shared-memory spill, GPU clock/power/temp, and loaded models live |
 
 Add `--json` to any command for machine-readable output. `llm-doctor` exits with 1 when it finds a problem.
+
+### Shareable benchmark & eval cards
+
+Run `llm-doctor bench --card=svg` (or `llm-doctor eval modelA modelB --card=svg`) to generate a dark-mode SVG card ready for GitHub, Reddit, or X:
+
+<p align="center">
+  <img src="docs/bench-card.svg" width="700" alt="Sample llm-doctor bench SVG card on RTX 4070 Laptop GPU showing decode, prefill, TTFT, clock, power, and temperature">
+</p>
 
 ## What it checks
 
