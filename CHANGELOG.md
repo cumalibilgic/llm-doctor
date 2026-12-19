@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- A warning when Ollama cut off prompts in the last 24 hours because they did not fit in the context, with the context length that would (`src/ollama-log.mjs`).
+
+### Fixed
+- A model in Ollama with `num_gpu` set was listed twice, the second time as a separate llama.cpp server with advice that does not apply to Ollama.
+
 ## 0.4.0
 
 ### Added

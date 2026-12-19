@@ -108,6 +108,7 @@ Run `llm-doctor bench --card=svg`, `llm-doctor eval modelA modelB --card=svg`, o
 - LM Studio parallel slots that do not share one KV cache (Unified KV Cache turned off)
 - Unloaded orphan `llama-server` processes still holding VRAM
 - Ollama models split between the GPU and the CPU, on any GPU
+- Prompts that Ollama cut off because they did not fit in the context, which it only mentions in its log
 - Windows "sysmem fallback": GPU memory spilling into shared system RAM
 - A laptop running on battery (Windows, macOS, Linux), where the GPU gets less power
 - Other programs holding VRAM
