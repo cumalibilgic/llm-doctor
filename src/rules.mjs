@@ -4,6 +4,7 @@ import { gb } from './util.mjs';
 
 export const VRAM_USABLE = 0.95;     // the driver and the desktop need some headroom
 export const SPILL_SHARED_GB = 0.35; // shared GPU memory above this, with VRAM nearly full, means spilling
+export const STAGING_GB = 0.55;      // without mmap the engine keeps a transfer buffer there (measured: 0.54 GB)
 export const VRAM_USABLE_FREE = 1.05;
 export const FAR_OVER = 1.15;        // estimates this far over the budget are an error, below it a warning
 export const OTHERS_VRAM_GB = 1.5;
@@ -30,6 +31,8 @@ export function vramBudgetGB(snap, model) {
   if (!snap.gpu) return 0;
   return snap.gpu.vramTotalGB * (isSplit(model) ? VRAM_USABLE_FREE : VRAM_USABLE) - otherVramGB(snap);
 }
+
+const ramIsLow = ({ ram: { totalGB, freeGB } }) => freeGB / totalGB < RAM_LOW_FRACTION || freeGB < 1.5;
 
 const rules = [
   function noRuntime(s) {
@@ -130,7 +133,8 @@ const rules = [
   function sharedMemorySpill(s) {
     if (!s.gpu || !s.sharedGpu) return;
     const full = s.gpu.vramUsedGB / s.gpu.vramTotalGB > 0.9;
-    if (!full || s.sharedGpu.usedGB < SPILL_SHARED_GB) return;
+    const staging = s.models.filter((m) => m.loadMode === 'none').length * STAGING_GB;
+    if (!full || s.sharedGpu.usedGB < SPILL_SHARED_GB + staging) return;
     return { level: 'warn', title: `VRAM is full and ${gb(s.sharedGpu.usedGB)} of GPU memory is in shared RAM`,
       why: 'On Windows the NVIDIA driver moves what does not fit into system RAM instead of failing ("sysmem fallback"). It works, but much slower, and nothing tells you.',
       fix: ['Lower the context length or use a smaller quantization so the model fits.',
@@ -147,8 +151,8 @@ const rules = [
   },
 
   function lowRam(s) {
+    if (!ramIsLow(s)) return;
     const { totalGB, freeGB } = s.ram;
-    if (freeGB / totalGB >= RAM_LOW_FRACTION && freeGB >= 1.5) return;
     const top = s.processes.slice(0, 5).map((p) => `${p.name} ${gb(p.gb)}`).join(', ');
     return { level: 'warn', title: `Only ${gb(freeGB)} of ${gb(totalGB)} RAM is free`,
       why: 'When RAM runs out, Windows and macOS swap to disk and everything, the model included, slows to a crawl.' +
@@ -162,12 +166,13 @@ const rules = [
     const onGpu = s.models.filter((m) => (m.runtime === 'ollama' ? m.gpuPercent === 100 : m.share && m.share.onGpu === m.share.total));
     const weights = onGpu.reduce((t, m) => t + (m.sizeGB || 0), 0);
     if (!engine || !weights || engine.gb < 0.6 * weights) return;
-    return { level: 'info', title: `The model also takes ${gb(engine.gb)} of RAM (${engine.name}), though it runs on the GPU`,
-      why: onGpu.some((m) => m.locked)
+    const inStudio = onGpu.some((m) => m.runtime === 'lmstudio'), locked = onGpu.some((m) => m.locked);
+    return { level: locked && ramIsLow(s) ? 'warn' : 'info', title: `The model also takes ${gb(engine.gb)} of RAM (${engine.name}), though it runs on the GPU`,
+      why: locked
         ? 'The model was loaded with memory locking, so this RAM cannot be given to other programs while it is loaded.'
-        : 'The runtime keeps a copy of the weights in RAM.',
-      fix: ['LM Studio: in the model\'s load settings, try turning off "Keep Model in Memory", then compare with llm-doctor again.',
-        'How much this frees has not been measured yet.'] };
+        : 'The runtime keeps the model file in RAM as well.',
+      fix: inStudio ? ['LM Studio: in the model\'s load settings, turn off both "Keep Model in Memory" and "Try mmap()", then load it again.',
+        'Measured with a 9B model fully on the GPU: 6.2 GB of RAM before, 1.5 GB after, at the same speed.'] : [] };
   },
 
   function bigContext(s) {

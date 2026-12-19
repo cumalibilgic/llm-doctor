@@ -26,6 +26,7 @@ export function parseEngine(line) {
     path,
     gpuLayers: Number(layers),
     ctx: Number(value('--ctx-size', '-c')) || undefined,
+    loadMode: value('--load-mode') || null,
     locked: args.includes('--mlock') || /mlock/.test(value('--load-mode') || ''),
   };
 }

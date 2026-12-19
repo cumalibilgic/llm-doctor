@@ -57,7 +57,7 @@ test('far over the VRAM is an error', () => {
 
 test('engine settings from a llama-server command line', () => {
   const e = parseEngine('"C:\\Program Files\\x\\llama-server.exe" --model "C:\\My Models\\a\\m.gguf" --ctx-size 8192 --n-gpu-layers 17 --load-mode mmap+mlock');
-  assert.deepEqual(e, { path: 'C:\\My Models\\a\\m.gguf', gpuLayers: 17, ctx: 8192, locked: true });
+  assert.deepEqual(e, { path: 'C:\\My Models\\a\\m.gguf', gpuLayers: 17, ctx: 8192, loadMode: 'mmap+mlock', locked: true });
   assert.equal(parseEngine('llama-server --model a.gguf --n-gpu-layers auto'), null);
 });
 
@@ -147,6 +147,26 @@ test('GPU samples: medians, also with [N/A] and a line cut short', () => {
   assert.deepEqual(parseGpuSamples('465, 34.10, 35.00\r\n885, 35.00, 35.00\r\n700, 33.00, 35.00\r\n70'), { clockMHz: 700, powerW: 34.1, limitW: 35 });
   assert.deepEqual(parseGpuSamples('2565, 70.5, [N/A]\n'), { clockMHz: 2565, powerW: 70.5, limitW: null });
   assert.equal(parseGpuSamples(''), null);
+});
+
+test('a locked copy in RAM is a warning when RAM is low; Ollama gets no LM Studio advice', () => {
+  const processes = [{ name: 'llama-server', gb: 6.2 }];
+  const copy = (over) => diagnose(base({ processes, ...over })).find((f) => /also takes/.test(f.title));
+  const locked = lm(8192, 7.16, { sizeGB: 5.3, locked: true });
+  assert.equal(copy({ models: [locked] }).level, 'info');
+  const low = copy({ models: [locked], ram: { totalGB: 15.7, freeGB: 0.6 } });
+  assert.equal(low.level, 'warn');
+  assert.match(low.fix[0], /"Keep Model in Memory" and "Try mmap\(\)"/);
+  assert.equal(copy({ models: [{ ...locked, locked: false }], ram: { totalGB: 15.7, freeGB: 0.6 } }).level, 'info');
+  assert.deepEqual(copy({ models: [{ runtime: 'ollama', key: 'x', ctx: 4096, sizeGB: 5, vramGB: 5, gpuPercent: 100 }] }).fix, []);
+});
+
+test('the transfer buffer of a model loaded without mmap is not a spill', () => {
+  const spill = (loadMode, usedGB) => diagnose(base({ sharedGpu: { usedGB }, gpu: { ...base().gpu, vramUsedGB: 7.8 }, models: [lm(8192, 7.16, { loadMode })] }))
+    .some((f) => /shared RAM/.test(f.title));
+  assert.ok(!spill('none', 0.67));
+  assert.ok(spill('mmap', 0.67));
+  assert.ok(spill('none', 1.2));
 });
 
 test('shared memory spill on Windows', () => {

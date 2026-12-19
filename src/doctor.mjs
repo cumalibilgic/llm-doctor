@@ -33,7 +33,7 @@ export async function snapshot() {
       const share = e?.share ?? null;
       const est = lmstudio.estimate(m.key, m.ctx);
       const held = isSplit({ share }) ? lmstudio.estimate(m.key, m.ctx, gpuRatio(share)) : est;
-      models.push({ ...m, share, locked: e?.locked, est, heldGB: held?.gpuGB });
+      models.push({ ...m, share, locked: e?.locked, loadMode: e?.loadMode, est, heldGB: held?.gpuGB });
     }
   }
   if (runtimes.ollama.server) models.push(...(await ollama.loaded()));
