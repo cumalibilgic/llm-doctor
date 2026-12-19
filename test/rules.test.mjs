@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { diagnose, otherVramGB } from '../src/rules.mjs';
 import { largestFittingCtx, classifyExtraEngines } from '../src/doctor.mjs';
 import { pickBest, parseContexts, tuneBudgetGB } from '../src/tune.mjs';
-import { parseEngine, parseProcess, blockCount, gpuShare, gpuRatio, engineFor, llamaServerUrl } from '../src/engine.mjs';
+import { parseEngine, parseProcess, blockCount, layersInFile, gpuShare, gpuRatio, engineFor, llamaServerUrl } from '../src/engine.mjs';
 import { parseNum, parseCliArgs } from '../src/util.mjs';
 import {
   parseGpuSamples, parseVmStat, parseProcMeminfo, parseNvidiaGpus,
@@ -508,9 +508,10 @@ test('standalone llama-server parsing, classification, diagnostics, and bench ti
       { pid: 10, path: '/home/u/.lmstudio/models/orphan.gguf', name: 'orphan', share: { onGpu: 33, total: 33, percent: 100 } },
       { pid: 20, path: '/models/qwen.gguf', name: 'qwen-local', port: 8081, sizeGB: 5, share: { onGpu: 33, total: 33, percent: 100 } },
     ];
-    const classified = await classifyExtraEngines(running, [], true);
+    const classified = await classifyExtraEngines(running, [], true, { getProcessVram: () => 2.5 });
     assert.equal(classified.orphans.length, 1);
     assert.equal(classified.orphans[0].pid, 10);
+    assert.equal(classified.orphans[0].vramGB, 2.5);
     assert.equal(classified.standalone.length, 1);
     assert.equal(classified.standalone[0].runtime, 'llamacpp');
     assert.equal(classified.standalone[0].baseUrl, 'http://127.0.0.1:8081');
@@ -521,5 +522,25 @@ test('standalone llama-server parsing, classification, diagnostics, and bench ti
     assert.equal(b.promptTps, 720);
   } finally {
     globalThis.fetch = real;
+  }
+});
+
+test('layersInFile finds block_count past 1 MB (large tokenizer metadata)', async () => {
+  const { writeFileSync, rmSync } = await import('node:fs');
+  const { join } = await import('node:path');
+  const { tmpdir } = await import('node:os');
+  const p = join(tmpdir(), `llm-doc-gguf-${Date.now()}.gguf`);
+  try {
+    const big = Buffer.alloc((1 << 20) + 512 * 1024);
+    Buffer.from('GGUF').copy(big, 0);
+    const key = Buffer.from('qwen3.block_count');
+    const offset = (1 << 20) + 100;
+    key.copy(big, offset);
+    big.writeUInt32LE(4, offset + key.length);
+    big.writeUInt32LE(40, offset + key.length + 4);
+    writeFileSync(p, big);
+    assert.equal(layersInFile(p), 40);
+  } finally {
+    rmSync(p, { force: true });
   }
 });
