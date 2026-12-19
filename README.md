@@ -9,6 +9,11 @@
   <a href="https://github.com/cumalibilgic/llm-doctor/actions/workflows/ci.yml"><img src="https://github.com/cumalibilgic/llm-doctor/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
 </p>
 
+<p align="center">
+  <img src="docs/demo.gif" width="800" alt="A 9B model with 17 of its 33 layers on the GPU runs at 13 tokens/s. llm-doctor finds it and prints the command that fixes it. With all 33 layers on the GPU the same model runs at 42 tokens/s.">
+</p>
+<p align="center"><sub>Speeds measured on an RTX 4070 laptop (8 GB). Made with <a href="https://github.com/cumalibilgic/cinematic-3d-video">cinematic-3d-video</a>.</sub></p>
+
 > **Early version.** So far it has been tried with real models on one Windows laptop with an NVIDIA GPU.
 > If it gets your machine wrong, please [tell me what it said](https://github.com/cumalibilgic/llm-doctor/issues/new?template=report.yml).
 
