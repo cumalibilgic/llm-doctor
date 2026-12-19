@@ -5,6 +5,7 @@ import { largestFittingCtx } from '../src/doctor.mjs';
 import { pickBest, parseContexts, tuneBudgetGB } from '../src/tune.mjs';
 import { parseEngine, blockCount, gpuShare, gpuRatio, engineFor } from '../src/engine.mjs';
 import { parseNum } from '../src/util.mjs';
+import { parseGpuSamples } from '../src/system.mjs';
 
 // A machine like the one this was first measured on: RTX 4070 Laptop (8 GB), 16 GB RAM.
 const base = (over = {}) => ({
@@ -134,6 +135,18 @@ test('Ollama bench keeps the load settings and the time in memory', async () => 
   globalThis.fetch = async (url, o) => { sent = JSON.parse(o.body); return { ok: true, json: async () => ({ eval_count: 10, eval_duration: 1e9 }) }; };
   try { assert.equal((await ollama.bench(m, 64)).tps, 10); } finally { globalThis.fetch = real; }
   assert.equal(sent.options.num_ctx, 8192);
+});
+
+test('running on battery is a warning; plugged in or unknown is not', () => {
+  const on = (onBattery) => diagnose(base({ onBattery, models: [lm(4096, 6.95)] })).filter((f) => /battery/.test(f.title));
+  assert.deepEqual(on(true).map((f) => f.level), ['warn']);
+  assert.equal(on(false).length + on(null).length + on(undefined).length, 0);
+});
+
+test('GPU samples: medians, also with [N/A] and a line cut short', () => {
+  assert.deepEqual(parseGpuSamples('465, 34.10, 35.00\r\n885, 35.00, 35.00\r\n700, 33.00, 35.00\r\n70'), { clockMHz: 700, powerW: 34.1, limitW: 35 });
+  assert.deepEqual(parseGpuSamples('2565, 70.5, [N/A]\n'), { clockMHz: 2565, powerW: 70.5, limitW: null });
+  assert.equal(parseGpuSamples(''), null);
 });
 
 test('shared memory spill on Windows', () => {

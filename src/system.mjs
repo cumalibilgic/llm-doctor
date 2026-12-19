@@ -1,6 +1,7 @@
 // What the machine has and what is using it: RAM, the GPU, the biggest processes.
 import os from 'node:os';
-import { run, toGB, parseNum } from './util.mjs';
+import { spawn } from 'node:child_process';
+import { run, toGB, parseNum, median } from './util.mjs';
 
 const isWin = process.platform === 'win32';
 
@@ -14,6 +15,35 @@ export function gpu() {
   if (!out) return null;
   const [name, total, used] = out.trim().split(/\r?\n/)[0].split(',').map((s) => s.trim());
   return { vendor: 'nvidia', name, vramTotalGB: parseNum(total) / 1024, vramUsedGB: parseNum(used) / 1024 };
+}
+
+/** Windows only: true when the laptop runs on its battery, false when plugged in, null when unknown. */
+export function onBattery() {
+  if (!isWin) return null;
+  const out = run('powershell', ['-NoProfile', '-Command',
+    'Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SystemInformation]::PowerStatus.PowerLineStatus']);
+  return { Offline: true, Online: false }[out?.trim()] ?? null;
+}
+
+/** Lines of "clock, power draw, power limit" to the median of each; null where the driver says [N/A]. */
+export function parseGpuSamples(text) {
+  const rows = text.split(/\r?\n/).map((l) => l.split(',')).filter((r) => r.length === 3).map((r) => r.map(parseNum));
+  const mid = (i) => { const xs = rows.map((r) => r[i]).filter(Number.isFinite); return xs.length ? median(xs) : null; };
+  const load = { clockMHz: mid(0), powerW: mid(1), limitW: mid(2) };
+  return load.clockMHz === null && load.powerW === null ? null : load;
+}
+
+/**
+ * Watch the GPU while something else is measured. Its speed only means something under load: an idle
+ * GPU always runs slowly. Returns a function that stops watching and gives the medians, or null.
+ */
+export function watchGpu() {
+  const p = spawn('nvidia-smi', ['--id=0', '--query-gpu=clocks.gr,power.draw,enforced.power.limit',
+    '--format=csv,noheader,nounits', '--loop-ms=500'], { windowsHide: true, stdio: ['ignore', 'pipe', 'ignore'] });
+  let text = '';
+  p.on('error', () => {}); // no nvidia-smi: there is nothing to watch
+  p.stdout.on('data', (d) => { text += d; });
+  return () => { p.kill(); return parseGpuSamples(text); };
 }
 
 /**
@@ -53,5 +83,5 @@ export function topProcesses(n = 5) {
 }
 
 export function snapshotSystem() {
-  return { platform: process.platform, ram: ram(), gpu: gpu(), sharedGpu: sharedGpuMemory(), processes: topProcesses() };
+  return { platform: process.platform, ram: ram(), gpu: gpu(), sharedGpu: sharedGpuMemory(), onBattery: onBattery(), processes: topProcesses() };
 }

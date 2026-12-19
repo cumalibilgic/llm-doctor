@@ -52,7 +52,7 @@ the setup you actually have and measuring it.
 | Command | What it does |
 |---|---|
 | `llm-doctor` | Checks the machine and every loaded model, and says what to change |
-| `llm-doctor bench` | Measures the loaded models: tokens/s (median and spread over 3 runs), time to first token |
+| `llm-doctor bench` | Measures the loaded models: tokens/s (median and spread over 3 runs), time to first token, and the GPU's clock and power meanwhile |
 | `llm-doctor tune [model]` | LM Studio: loads the model at several context lengths, measures each with a ~3,000-token prompt, recommends one and prints the command |
 
 Add `--json` to any command for machine-readable output. `llm-doctor` exits with 1 when it finds a problem.
@@ -63,6 +63,7 @@ Add `--json` to any command for machine-readable output. `llm-doctor` exits with
 - A model that does not fit in VRAM at its context length, or only just, and a context that would
 - Ollama models split between the GPU and the CPU
 - Windows "sysmem fallback": GPU memory spilling into shared system RAM
+- A laptop running on battery, where the GPU gets less power (Windows)
 - Other programs holding VRAM
 - Low free RAM, with the programs using the most
 - A runtime keeping a copy of a GPU model in RAM
@@ -85,8 +86,9 @@ LM Studio: the `lms` command must be on your PATH (run `lms bootstrap` once if i
 
 This is v0.1. Be aware:
 
-- Tested on one machine: Windows 11, NVIDIA RTX 4070 Laptop, with LM Studio (a 9B model) and Ollama
-  0.40 (a 3B model). macOS, Linux memory details, AMD, Intel and Apple GPUs are not checked yet.
+- Developed and tested on one machine: Windows 11, NVIDIA RTX 4070 Laptop, with LM Studio (a 9B model) and Ollama
+  0.40 (a 3B model). A second one, an RTX 4050 laptop with Ollama, was
+  [reported by a user](https://github.com/cumalibilgic/llm-doctor/issues/1). macOS, Linux memory details, AMD, Intel and Apple GPUs are not checked yet.
 - `tune` works with LM Studio only.
 - `bench` uses a short prompt. With long texts a model is slower, most of all when part of it runs on the CPU.
 - Fit checks use LM Studio's own memory estimate, which tends to be cautious. A "tight fit" can run at

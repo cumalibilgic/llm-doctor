@@ -1,6 +1,6 @@
 // bench: how fast is what is loaded now. tune: try several settings for one model and keep the best.
 import { lmstudio, ollama, longPrompt, sameLoad, BENCH_PROMPT } from './runtimes.mjs';
-import { gpu as readGpu } from './system.mjs';
+import { gpu as readGpu, onBattery, watchGpu } from './system.mjs';
 import { median, gb } from './util.mjs';
 import { engines, engineFor, gpuRatio } from './engine.mjs';
 import { FAR_OVER, VRAM_USABLE_FREE } from './rules.mjs';
@@ -14,21 +14,29 @@ import { CTX_LADDER } from './doctor.mjs';
 async function measure(rt, id, { makePrompt = (i) => `Run ${Date.now()}-${i}. ${BENCH_PROMPT}`, runs = 3 } = {}) {
   await rt.bench(id, 64, makePrompt('warm'));
   const results = [];
-  for (let i = 0; i < runs; i++) results.push(await rt.bench(id, 256, makePrompt(i)));
+  const stop = watchGpu();
+  let gpuLoad;
+  try {
+    for (let i = 0; i < runs; i++) results.push(await rt.bench(id, 256, makePrompt(i)));
+  } finally { gpuLoad = stop(); }
   const tps = results.map((r) => r.tps);
-  return { tps: median(tps), tpsMin: Math.min(...tps), tpsMax: Math.max(...tps), ttft: median(results.map((r) => r.ttft)) };
+  return { tps: median(tps), tpsMin: Math.min(...tps), tpsMax: Math.max(...tps), ttft: median(results.map((r) => r.ttft)), gpuLoad };
 }
 
 const SERVER_OFF = 'The LM Studio server is off. Start it, then try again: lms server start';
 
+const ON_BATTERY = 'On battery: the graphics card gets less power, so these speeds are lower than plugged in.';
+
 export async function bench({ log = () => {} } = {}) {
   const out = [];
+  const battery = onBattery();
+  if (battery) log(ON_BATTERY);
   if (lmstudio.hasCli()) {
     const loaded = lmstudio.loaded();
     if (loaded.length && !(await lmstudio.serverUp())) throw new Error(SERVER_OFF);
     for (const m of loaded) {
       log(`Measuring ${m.key} in LM Studio...`);
-      out.push({ runtime: 'LM Studio', model: m.key, ctx: m.ctx, ...(await measure(lmstudio, m.id)) });
+      out.push({ runtime: 'LM Studio', model: m.key, ctx: m.ctx, onBattery: battery, ...(await measure(lmstudio, m.id)) });
     }
   }
   if (await ollama.serverUp()) {
@@ -39,7 +47,7 @@ export async function bench({ log = () => {} } = {}) {
       if (!sameLoad(m, after)) {
         throw new Error(`Ollama loaded ${m.key} again with other settings while it was measured, so the result would be wrong. Load the model the way you use it, then try again.`);
       }
-      out.push({ runtime: 'Ollama', model: m.key, ctx: m.ctx, gpuPercent: m.gpuPercent, ...speed });
+      out.push({ runtime: 'Ollama', model: m.key, ctx: m.ctx, gpuPercent: m.gpuPercent, onBattery: battery, ...speed });
     }
   }
   return out;
@@ -93,6 +101,7 @@ export async function tune({ model, contexts, log = () => {} } = {}) {
   const tooLong = contexts?.find((c) => info.maxCtx && c > info.maxCtx);
   if (tooLong) throw new Error(`${key} supports at most ${info.maxCtx} tokens of context, not ${tooLong}.`);
 
+  if (onBattery()) log(ON_BATTERY);
   const results = [];
   try {
     for (const m of before) lmstudio.unload(m.id);

@@ -120,6 +120,13 @@ const rules = [
     });
   },
 
+  function battery(s) {
+    if (!s.onBattery) return;
+    return { level: 'warn', title: 'The laptop is running on battery',
+      why: 'Laptops give the graphics card less power on battery. How much that costs differs: an RTX 4050 laptop went from 62 tokens/s to 25, an RTX 4070 laptop from 43 to about 35.',
+      fix: ['Plug in the charger, then compare with "llm-doctor bench".'] };
+  },
+
   function sharedMemorySpill(s) {
     if (!s.gpu || !s.sharedGpu) return;
     const full = s.gpu.vramUsedGB / s.gpu.vramTotalGB > 0.9;

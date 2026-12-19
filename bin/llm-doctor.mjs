@@ -74,6 +74,10 @@ try {
     else for (const r of res) {
       console.log(`${bold(r.model)} ${dim(`(${r.runtime}, ${r.ctx ?? '?'} ctx)`)}`);
       console.log(`  ${bold(r.tps.toFixed(1))} tokens/s ${dim(`(${r.tpsMin.toFixed(1)}–${r.tpsMax.toFixed(1)} over 3 runs)`)}, first token after ${r.ttft.toFixed(2)} s`);
+      const g = r.gpuLoad;
+      const parts = g ? [g.clockMHz && `${Math.round(g.clockMHz)} MHz`,
+        g.powerW && `${Math.round(g.powerW)} W${g.limitW ? ` of at most ${Math.round(g.limitW)} W` : ''}`].filter(Boolean) : [];
+      if (parts.length) console.log(dim(`  GPU while measuring: ${parts.join(', ')}${r.onBattery ? ' (on battery)' : ''}`));
     }
   } else if (cmd === 'tune') {
     const res = await tune({ model, contexts: ctxArg >= 0 ? parseContexts(args[ctxArg + 1]) : undefined, log });
