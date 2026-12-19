@@ -1,0 +1,125 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { planFixes, applyFixes } from '../src/fix.mjs';
+import { formatBenchCard } from '../src/card.mjs';
+import { parseCliArgs } from '../src/util.mjs';
+
+const snapBase = (over = {}) => ({
+  platform: 'win32',
+  ram: { totalGB: 16, freeGB: 6 },
+  gpu: { vendor: 'nvidia', name: 'RTX 4070 Laptop', vramTotalGB: 8, vramUsedGB: 5.5 },
+  sharedGpu: { usedGB: 0.1 },
+  processes: [],
+  runtimes: { lmstudio: { cli: true, server: true }, ollama: { server: true } },
+  models: [],
+  ...over,
+});
+
+test('planFixes creates safe actions for split LM Studio, parallel slots, Ollama room, and orphans', () => {
+  const snap = snapBase({
+    orphanEngines: [{ pid: 4321, path: 'old.gguf', vramGB: 2.1 }],
+    models: [
+      {
+        runtime: 'lmstudio',
+        key: 'qwen3.5-9b',
+        id: 'qwen3.5-9b',
+        ctx: 8192,
+        parallel: 4,
+        share: { onGpu: 17, total: 33, percent: 52 },
+        est: { gpuGB: 7.1, totalGB: 7.1 },
+        heldGB: 3.8,
+      },
+      {
+        runtime: 'ollama',
+        key: 'llama3.2:3b',
+        id: 'llama3.2:3b',
+        ctx: 4096,
+        sizeGB: 3.0,
+        vramGB: 1.5,
+        gpuPercent: 50,
+      },
+    ],
+  });
+
+  const actions = planFixes(snap);
+  assert.equal(actions.length, 3);
+  assert.equal(actions[0].kind, 'kill-orphan');
+  assert.equal(actions[1].kind, 'lms-reload');
+  assert.match(actions[1].command, /lms load qwen3\.5-9b -c 8192 --parallel 1 --gpu max/);
+  assert.equal(actions[2].kind, 'ollama-reload');
+});
+
+test('applyFixes respects confirmation, executes mocked runtimes, and captures failures', async () => {
+  const calls = [];
+  const actions = [
+    { kind: 'kill-orphan', pid: 100, reason: 'stop 100', command: 'kill 100' },
+    { kind: 'lms-reload', key: 'qwen', id: 'qwen', ctx: 8192, gpu: 'max', parallel: 1, reason: 'reload qwen', command: 'lms load qwen' },
+    { kind: 'ollama-reload', key: 'llama', id: 'llama', ctx: 4096, reason: 'reload llama', command: 'ollama stop llama' },
+  ];
+
+  const skipped = await applyFixes(actions, { yes: false, confirm: async () => false });
+  assert.ok(skipped.every((a) => a.status === 'skipped'));
+
+  const applied = await applyFixes(actions, {
+    yes: true,
+    kill: (pid) => calls.push(['kill', pid]),
+    lms: {
+      unload: (id) => calls.push(['lms.unload', id]),
+      load: (key, opts) => calls.push(['lms.load', key, opts]),
+    },
+    ol: {
+      unload: async (id) => calls.push(['ol.unload', id]),
+      load: async () => { throw new Error('boom'); },
+    },
+  });
+
+  assert.deepEqual(applied.map((a) => a.status), ['applied', 'applied', 'failed']);
+  assert.equal(applied[2].error, 'boom');
+  assert.deepEqual(calls, [
+    ['kill', 100],
+    ['lms.unload', 'qwen'],
+    ['lms.load', 'qwen', { ctx: 8192, gpu: 'max', id: 'qwen', parallel: 1 }],
+    ['ol.unload', 'llama'],
+  ]);
+});
+
+test('formatBenchCard renders both terminal box and Markdown table', () => {
+  const snap = snapBase({
+    models: [{ runtime: 'lmstudio', key: 'qwen3.5-9b', share: { onGpu: 33, total: 33, percent: 100 } }],
+  });
+  const results = [{
+    runtime: 'LM Studio',
+    model: 'qwen3.5-9b',
+    ctx: 8192,
+    tps: 42.4,
+    tpsMin: 41.2,
+    tpsMax: 43.1,
+    ttft: 0.34,
+    promptTps: 610,
+    onBattery: false,
+    gpuLoad: { clockMHz: 2450, powerW: 105, limitW: 115, tempC: 71 },
+  }];
+
+  const box = formatBenchCard(snap, results, { format: 'text' });
+  assert.match(box, /llm-doctor benchmark/);
+  assert.match(box, /42\.4 tok\/s/);
+  assert.match(box, /33\/33 GPU layers/);
+
+  const md = formatBenchCard(snap, results, { format: 'md' });
+  assert.match(md, /\| Model \| Runtime \| Context \| Offload \| Decode \| Prefill \| TTFT \| GPU \|/);
+  assert.match(md, /\| qwen3\.5-9b \| LM Studio \| 8192 \| 33\/33 GPU layers \| 42\.4 tok\/s \(41\.2–43\.1\) \| 610 tok\/s \| 0\.34 s \| 2450 MHz, 105 W\/115 W, 71 °C \|/);
+});
+
+test('CLI arg parser handles optional --card and --card=md', () => {
+  const a = parseCliArgs(['bench', '--card'], { flags: ['--json'], optionalValueFlags: ['--card'] });
+  assert.ok(a.flags.has('--card'));
+  assert.equal(a.values['--card'], undefined);
+  assert.equal(a.unknown, null);
+
+  const b = parseCliArgs(['bench', '--card=md'], { flags: ['--json'], optionalValueFlags: ['--card'] });
+  assert.ok(b.flags.has('--card'));
+  assert.equal(b.values['--card'], 'md');
+
+  const c = parseCliArgs(['bench', '--json=yes'], { flags: ['--json'], optionalValueFlags: ['--card'] });
+  assert.equal(c.unknown, '--json=yes');
+});

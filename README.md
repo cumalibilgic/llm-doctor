@@ -52,7 +52,9 @@ the setup you actually have and measuring it.
 | Command | What it does |
 |---|---|
 | `llm-doctor` | Checks the machine and every loaded model, and says what to change |
-| `llm-doctor bench` | Measures the loaded models: tokens/s (median and spread over 3 runs), time to first token, and the GPU's clock and power meanwhile |
+| `llm-doctor fix` | Applies safe runtime fixes (prompts before changing anything; pass `--yes` to skip prompts) |
+| `llm-doctor bench` | Measures the loaded models: decode & prompt tokens/s (median and spread over 3 runs), TTFT, and GPU clock, power & temp |
+| `llm-doctor bench --card` | Prints a shareable terminal box (or `--card=md` for Markdown) from your benchmark results |
 | `llm-doctor tune [model]` | Loads the model at several context lengths, measures each with a ~3,000-token prompt, recommends one and says how to set it |
 
 Add `--json` to any command for machine-readable output. `llm-doctor` exits with 1 when it finds a problem.
@@ -61,11 +63,14 @@ Add `--json` to any command for machine-readable output. `llm-doctor` exits with
 
 - LM Studio models with only part of their layers on the GPU, read from the running engine
 - A model that does not fit in VRAM at its context length, or only just, and a context that would
+- Flash Attention disabled, KV cache left on CPU, or unquantized `f16` KV cache on tight/long contexts
+- Multiple LM Studio parallel slots (`--parallel > 1`) multiplying KV cache VRAM
+- Unloaded orphan `llama-server` processes still holding VRAM
 - Ollama models split between the GPU and the CPU, on any GPU
 - Windows "sysmem fallback": GPU memory spilling into shared system RAM
-- A laptop running on battery, where the GPU gets less power (Windows)
+- A laptop running on battery (Windows, macOS, Linux), where the GPU gets less power
 - Other programs holding VRAM
-- Low free RAM, with the programs using the most
+- Low free RAM (using `vm_stat` on macOS and `MemAvailable` on Linux), with the programs using the most
 - A runtime keeping a copy of a GPU model in RAM
 - Very long contexts that cost memory and speed
 - No GPU: what to expect on the CPU
@@ -100,8 +105,7 @@ This is v0.1. Be aware:
 - Developed and tested on one machine: Windows 11, NVIDIA RTX 4070 Laptop, with LM Studio (a 9B model) and Ollama
   0.40 (a 3B model). Users reported on an [RTX 4050 laptop](https://github.com/cumalibilgic/llm-doctor/issues/1) and an
   [AMD RX 6550M](https://github.com/cumalibilgic/llm-doctor/issues/2), both with Ollama.
-- On AMD, Intel and Apple GPUs it sees how much of the model is on the GPU, but not how much memory the GPU has,
-  so it cannot tell whether a model fits. macOS and Linux memory details are not checked yet.
+- Apple Silicon (unified memory Metal wired limit) and Linux AMD GPUs (`sysfs` / `rocm-smi`) are read alongside NVIDIA GPUs; Intel and Windows AMD/Intel GPU memory checks are still in progress.
 - `tune` tries context lengths only. In Ollama it cannot restore a GPU share you set by hand; it says so when that happens.
 - `bench` uses a short prompt. With long texts a model is slower, most of all when part of it runs on the CPU.
 - Fit checks use LM Studio's own memory estimate, which tends to be cautious. A "tight fit" can run at
@@ -114,9 +118,9 @@ This is v0.1. Be aware:
 
 ## Roadmap
 
-- v0.2: Linux and macOS memory, AMD GPUs
+- v0.2: Linux and macOS memory, AMD & Apple Silicon GPUs, interactive `fix`, and shareable `--card` benchmark output
 - v0.3: `llm-doctor eval`: is Q4 as good as Q8 *on your tasks*? Quality, speed and memory side by side
-- v0.4: a shareable before/after card
+- v0.4: standalone `llama-server` & before/after SVG comparison cards
 
 ## Contributing
 
