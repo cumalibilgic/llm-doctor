@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.5.0
 
 ### Added
 - A warning when Ollama cut off prompts in the last 24 hours because they did not fit in the context, with the context length that would (`src/ollama-log.mjs`).
