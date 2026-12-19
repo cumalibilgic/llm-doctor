@@ -1,5 +1,6 @@
 // Shareable benchmark cards for terminal screenshots or Markdown posts.
 import { gb } from './util.mjs';
+import { speedLine } from './speed.mjs';
 
 function gpuSummary(snap) {
   if (!snap?.gpu) return 'CPU / unsupported GPU';
@@ -48,6 +49,7 @@ export function formatBenchCard(snap, results, { format = 'text' } = {}) {
       const load = gpuLoadLine(r) || '-';
       lines.push(`| ${r.model} | ${r.runtime} | ${r.ctx ?? '?'} | ${share} | ${decode} | ${prefill} | ${ttft} | ${load} |`);
     }
+    for (const r of results.filter((x) => x.speed)) lines.push('', `**${r.model}:** ${speedLine(r.speed)}.`);
     return lines.join('\n');
   }
 
@@ -61,6 +63,7 @@ export function formatBenchCard(snap, results, { format = 'text' } = {}) {
     rows.push(`${r.model} (${meta})`);
     rows.push(`  Decode: ${r.tps.toFixed(1)} tok/s (${r.tpsMin.toFixed(1)}–${r.tpsMax.toFixed(1)}) · TTFT ${r.ttft.toFixed(2)} s${prefill}`);
     if (load) rows.push(`  GPU:    ${load}`);
+    if (r.speed) rows.push(`  ${r.speed.verdict === 'normal' ? 'Normal' : 'Slow'}: ${Math.round(100 * r.speed.ratio)}% of the usual ~${Math.round(r.speed.usualTps)} tok/s for this GPU`);
   }
   const width = Math.min(88, Math.max(44, ...rows.map((l) => l.length), 'llm-doctor benchmark'.length));
   const bar = '─'.repeat(width + 2);

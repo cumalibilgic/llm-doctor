@@ -151,6 +151,14 @@ export const ollama = {
     return ((await getJSON(`${this.base}/api/tags`))?.models || []).map((m) => ({ key: m.name, sizeGB: m.size / 2 ** 30 }));
   },
 
+  /** What the speed depends on: the size of the weights on disk, and whether each token reads all of them. */
+  async weights(key) {
+    const info = (await getJSON(`${this.base}/api/show`, { method: 'POST', body: { model: key }, timeout: 30_000 }))?.model_info;
+    const weightsGB = (await this.downloaded()).find((m) => m.key === key)?.sizeGB;
+    if (!info || !weightsGB) return {};
+    return { weightsGB, moe: info[`${info['general.architecture']}.expert_count`] > 0 };
+  },
+
   /** The longest context the model was made for, or undefined. */
   async maxCtx(key) {
     const info = (await getJSON(`${this.base}/api/show`, { method: 'POST', body: { model: key }, timeout: 30_000 }))?.model_info || {};

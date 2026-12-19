@@ -53,8 +53,8 @@ export function parseEngine(line) {
   };
 }
 
-function scanBlockCount(buf) {
-  const key = Buffer.from('.block_count');
+function scanUint(buf, name) {
+  const key = Buffer.from(name);
   const at = buf.indexOf(key);
   if (at < 0 || at + key.length + 8 > buf.length) return null;
   const type = buf.readUInt32LE(at + key.length);
@@ -64,11 +64,17 @@ function scanBlockCount(buf) {
 /** `<arch>.block_count` from the start of a GGUF file: the number of layers, without the output layer. */
 export function blockCount(buf) {
   if (buf.toString('latin1', 0, 4) !== 'GGUF') return null;
-  return scanBlockCount(buf);
+  return scanUint(buf, '.block_count');
 }
 
-/** Read `<arch>.block_count` from a GGUF file, scanning up to 16 MB if a large tokenizer comes first. */
-export function layersInFile(path) {
+/** Read `<arch>.block_count` from a GGUF file. */
+export const layersInFile = (path) => uintInFile(path, '.block_count');
+
+/** Whether the file is a mixture-of-experts model, which reads only some of its weights for each token. */
+export const isMoeFile = (path) => uintInFile(path, '.expert_count') > 0;
+
+/** Read a number from a GGUF file's header, scanning up to 16 MB if a large tokenizer comes first. */
+function uintInFile(path, name) {
   let fd;
   try {
     fd = openSync(path, 'r');
@@ -79,13 +85,13 @@ export function layersInFile(path) {
     const firstRead = readSync(fd, buf, 0, chunkSize, 0);
     const firstSlice = buf.subarray(0, firstRead);
     if (firstSlice.toString('latin1', 0, 4) !== 'GGUF') return null;
-    const hit = scanBlockCount(firstSlice);
+    const hit = scanUint(firstSlice, name);
     if (hit !== null) return hit;
 
     for (let pos = chunkSize - overlap; pos < maxOffset; pos += chunkSize - overlap) {
       const n = readSync(fd, buf, 0, chunkSize, pos);
       if (n <= overlap) break;
-      const found = scanBlockCount(buf.subarray(0, n));
+      const found = scanUint(buf.subarray(0, n), name);
       if (found !== null) return found;
       if (n < chunkSize) break;
     }
