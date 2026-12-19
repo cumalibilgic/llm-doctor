@@ -1,0 +1,55 @@
+name: I tried llm-doctor
+description: What it said on your machine, and whether it was right
+title: "Report: "
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for trying it. A report that says "it was right" helps as much as one about a mistake.
+        English or Turkish, both are fine. / Türkçe de yazabilirsin.
+  - type: dropdown
+    id: verdict
+    attributes:
+      label: Was it right? / Doğru muydu?
+      options:
+        - "Yes / Evet"
+        - "Partly / Kısmen"
+        - "No / Hayır"
+        - "It failed with an error / Hata verdi"
+        - "I am not sure / Emin değilim"
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output / Çıktı
+      description: |
+        Load your model as usual, run `npx github:cumalibilgic/llm-doctor`, and paste what it prints.
+        Read it first: it shows your model names, and may name the programs using the most RAM.
+        / Modelini her zamanki gibi aç, komutu çalıştır ve çıkan yazıyı yapıştır. Önce bir göz at: model ve program adları görünebilir.
+      render: text
+    validations:
+      required: true
+  - type: input
+    id: machine
+    attributes:
+      label: Graphics card, RAM and system / Ekran kartı, RAM ve sistem
+      placeholder: RTX 3060 12 GB, 32 GB RAM, Windows 11
+    validations:
+      required: true
+  - type: dropdown
+    id: runtime
+    attributes:
+      label: Where does the model run? / Model nerede çalışıyor?
+      options:
+        - LM Studio
+        - Ollama
+        - "Both / İkisi de"
+        - "Something else / Başka bir program"
+    validations:
+      required: true
+  - type: textarea
+    id: notes
+    attributes:
+      label: What was wrong or unclear? / Yanlış veya anlaşılmayan ne vardı?
+      description: If you followed its advice, did the model get faster? / Önerisini uyguladıysan model hızlandı mı?

@@ -10,7 +10,7 @@
 </p>
 
 > **Early version.** So far it has been tried with real models on one Windows laptop with an NVIDIA GPU.
-> If it gets your machine wrong, please [open an issue](https://github.com/cumalibilgic/llm-doctor/issues/new).
+> If it gets your machine wrong, please [tell me what it said](https://github.com/cumalibilgic/llm-doctor/issues/new?template=report.yml).
 
 ```
 npx github:cumalibilgic/llm-doctor
@@ -102,7 +102,7 @@ This is v0.1. Be aware:
 
 `npm test` runs the tests; they need no GPU and no runtime, and CI runs them on Windows, Linux and macOS.
 
-The most useful contribution right now is the output of `llm-doctor --json` from your machine, in an
+The most useful contribution right now is the output of `llm-doctor` (or `--json`) from your machine, in an
 issue. Read it before you post it: it lists your models and the names of the programs using the most RAM.
 
 MIT licensed.
