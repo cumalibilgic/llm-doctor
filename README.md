@@ -55,6 +55,19 @@ The usual speed comes from [speeds llama.cpp users measured](https://github.com/
 scaled to the size of your model, or else from the card's memory bandwidth. It is a yardstick, not a promise. There is no verdict for
 mixture-of-experts models, several GPUs, models under 2 GB, AMD cards, and cards sold with different memory under one name.
 
+## Is my model ignoring half of what I send?
+
+When a prompt does not fit in the context, Ollama shortens it and answers as if nothing happened. `llm-doctor` finds that in Ollama's log:
+
+```
+▲ Ollama cut off 3 prompts in the last 24 hours
+  The longest had 7260 tokens, and the model only saw 2050 of them...
+  → Use a context of at least 16384 tokens: the context length slider in the Ollama app's settings, or OLLAMA_CONTEXT_LENGTH=16384 and a restart of Ollama.
+```
+
+Measured with Ollama 0.40.24 and its default context of 4096 tokens on an 8 GB card. In long chats Ollama can also drop old messages without
+logging it, and llm-doctor cannot see that.
+
 ## Why
 
 The same model on the same laptop (RTX 4070, 8 GB) ran at **42 tokens/s** or at **13 tokens/s**.
@@ -70,6 +83,7 @@ Tools like [whichllm](https://github.com/Andyyyy64/whichllm), [llmfit](https://g
 |---|---|---|
 | Suggests models before downloading | Yes | No |
 | Says whether the speed you measure is normal for your GPU | No | **Yes** |
+| Finds prompts that Ollama silently cut off | No | **Yes** |
 | Inspects live `llama-server` layers, Flash Attention, KV cache & parallel slots | No | **Yes** |
 | Detects Windows NVIDIA sysmem fallback, battery throttling, & orphan VRAM leaks | No | **Yes** |
 | Applies safe fixes automatically (`fix`) & monitors live (`watch`) | No | **Yes** |
@@ -162,6 +176,7 @@ This is an early version (see [CHANGELOG.md](CHANGELOG.md)). Be aware:
 - v0.2: Linux and macOS memory, AMD & Apple Silicon GPUs, standalone `llama-server`, interactive `fix`, live `watch`, and `--card` (`md` & `svg`) — implemented
 - v0.3: `llm-doctor eval` side-by-side speed, memory, and answer quality comparison — implemented
 - v0.4: before/after comparison cards (`fix --bench --card=svg`), "is my speed normal?" in `bench`, and faster checks — implemented
+- v0.5: warning for prompts that Ollama cut off — implemented
 - Next: Windows any-GPU VRAM ([#4](https://github.com/cumalibilgic/llm-doctor/pull/4))
 
 ## Contributing
