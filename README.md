@@ -53,7 +53,7 @@ the setup you actually have and measuring it.
 |---|---|
 | `llm-doctor` | Checks the machine and every loaded model, and says what to change |
 | `llm-doctor bench` | Measures the loaded models: tokens/s (median and spread over 3 runs), time to first token, and the GPU's clock and power meanwhile |
-| `llm-doctor tune [model]` | LM Studio: loads the model at several context lengths, measures each with a ~3,000-token prompt, recommends one and prints the command |
+| `llm-doctor tune [model]` | Loads the model at several context lengths, measures each with a ~3,000-token prompt, recommends one and says how to set it |
 
 Add `--json` to any command for machine-readable output. `llm-doctor` exits with 1 when it finds a problem.
 
@@ -102,7 +102,7 @@ This is v0.1. Be aware:
   [AMD RX 6550M](https://github.com/cumalibilgic/llm-doctor/issues/2), both with Ollama.
 - On AMD, Intel and Apple GPUs it sees how much of the model is on the GPU, but not how much memory the GPU has,
   so it cannot tell whether a model fits. macOS and Linux memory details are not checked yet.
-- `tune` works with LM Studio only.
+- `tune` tries context lengths only. In Ollama it cannot restore a GPU share you set by hand; it says so when that happens.
 - `bench` uses a short prompt. With long texts a model is slower, most of all when part of it runs on the CPU.
 - Fit checks use LM Studio's own memory estimate, which tends to be cautious. A "tight fit" can run at
   full speed in short chats. On the test laptop, 32K of context did, but with long texts its speed
@@ -114,7 +114,7 @@ This is v0.1. Be aware:
 
 ## Roadmap
 
-- v0.2: `tune` for Ollama, Linux and macOS memory, AMD GPUs
+- v0.2: Linux and macOS memory, AMD GPUs
 - v0.3: `llm-doctor eval`: is Q4 as good as Q8 *on your tasks*? Quality, speed and memory side by side
 - v0.4: a shareable before/after card
 

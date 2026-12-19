@@ -50,7 +50,7 @@ const rules = [
     return { level: 'info', title: 'No model is loaded',
       why: 'The settings that make a model slow only show once it is loaded.',
       fix: ['Load the model you use, then run llm-doctor again.',
-        ...(s.runtimes.lmstudio.cli ? ['Or run "llm-doctor tune" to find the fastest settings for a model in LM Studio.'] : [])] };
+        'Or run "llm-doctor tune <model>" to find a good context length for a model you have downloaded.'] };
   },
 
   // What was really loaded comes first: a split model is slow even when all of it would fit.

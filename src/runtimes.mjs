@@ -141,6 +141,35 @@ export const ollama = {
     }));
   },
 
+  /** Downloaded models. */
+  async downloaded() {
+    return ((await getJSON(`${this.base}/api/tags`))?.models || []).map((m) => ({ key: m.name, sizeGB: m.size / 2 ** 30 }));
+  },
+
+  /** The longest context the model was made for, or undefined. */
+  async maxCtx(key) {
+    const info = (await getJSON(`${this.base}/api/show`, { method: 'POST', body: { model: key }, timeout: 30_000 }))?.model_info || {};
+    return info[`${info['general.architecture']}.context_length`];
+  },
+
+  /** Load a model without asking it anything, and return it as loaded() shows it. */
+  async load(key, { ctx, keep = 600 } = {}) {
+    const res = await getJSON(`${this.base}/api/generate`, { method: 'POST', timeout: 600_000,
+      body: { model: key, stream: false, keep_alive: keep, options: { ...(ctx && { num_ctx: ctx }) } } });
+    const m = res && (await this.loaded()).find((x) => x.id === key);
+    if (!m) throw new Error(`Ollama could not load ${key}${ctx ? ` with ${ctx} tokens of context` : ''}.`);
+    return m;
+  },
+
+  /** Unload a model and wait until it is gone, so that its VRAM is free for the next one. */
+  async unload(key) {
+    await getJSON(`${this.base}/api/generate`, { method: 'POST', timeout: 60_000, body: { model: key, stream: false, keep_alive: 0 } });
+    for (let i = 0; i < 100; i++) {
+      if (!(await this.loaded()).some((m) => m.id === key)) return;
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  },
+
   /**
    * `model` is an entry from loaded(). Its context length goes with the request: without it, Ollama
    * loads the model again with default settings, and the speed measured is not the user's.
