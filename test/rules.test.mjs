@@ -121,6 +121,18 @@ test('Ollama: the advice depends on whether the model would fit', () => {
   assert.ok(!on({ sizeGB: 14, vramGB: 6.5, gpuPercent: 46, ctx: 4096 }, 7.2).fix.some((x) => x.includes('num_ctx')));
 });
 
+test('Ollama: a small split is a warning, without telling anyone to change the model', () => {
+  const at = (gpuPercent, over) => diagnose(base({ gpu: null, models: [{ runtime: 'ollama', key: 'llama3.2:3b', ctx: 4096, sizeGB: 2.6, vramGB: 0.026 * gpuPercent, gpuPercent }], ...over }))[0];
+  const text = (f) => [f.why, ...f.fix].join(' ');
+  for (const p of [85, 95]) { // one of 29 layers on the CPU: 85% with CUDA, 95% with Vulkan
+    assert.equal(at(p).level, 'warn');
+    assert.match(text(at(p)), /leave it as it is/);
+    assert.doesNotMatch(text(at(p)), /smaller model|to 31/);
+  }
+  assert.equal(at(84).level, 'error');
+  assert.match(text(at(84)), /a smaller model/);
+});
+
 test('Ollama bench keeps the load settings and the time in memory', async () => {
   const { ollama, keepAlive, sameLoad } = await import('../src/runtimes.mjs');
   const now = Date.parse('2026-01-01T00:00:00Z');
