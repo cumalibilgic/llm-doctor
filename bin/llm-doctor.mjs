@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 import { createRequire } from 'node:module';
+import { writeFileSync } from 'node:fs';
 import { doctor, snapshot } from '../src/doctor.mjs';
 import { bench, tune, parseContexts } from '../src/tune.mjs';
 import { planFixes, applyFixes } from '../src/fix.mjs';
-import { formatBenchCard } from '../src/card.mjs';
+import { formatBenchCard, formatBenchSvg, formatEvalSvg } from '../src/card.mjs';
 import { evaluateModels, loadEvalPrompts, formatEvalReport, DEFAULT_EVAL_PROMPTS } from '../src/eval.mjs';
+import { watch } from '../src/watch.mjs';
 import { gb, parseCliArgs } from '../src/util.mjs';
 
 const require = createRequire(import.meta.url);
@@ -24,11 +26,14 @@ Usage:
   llm-doctor tune [model] try context lengths for a model and recommend one
   llm-doctor tune [model] --ctx 4096,8192   try only these context lengths
   llm-doctor eval <a> <b> compare two models or quantizations side by side
+  llm-doctor watch        monitor VRAM, RAM, GPU temp/clock, and loaded models live
 
 Options:
   --prompts <file>  custom prompts (.json or .txt) for eval
   --full            print full model answers in eval
-  --card[=md]       print a shareable benchmark/eval card (terminal box or Markdown)
+  --card[=md|svg]   print a shareable card (terminal box, Markdown, or SVG file)
+  --out <file>      output path when using --card=svg (default: llm-doctor-card.svg)
+  --interval <sec>  refresh interval in seconds for watch (default: 2)
   --yes, -y         apply fixes without prompting
   --json            machine-readable output
   --version         show version
@@ -36,7 +41,7 @@ Options:
 
 const parsed = parseCliArgs(process.argv.slice(2), {
   flags: ['--json', '--help', '-h', '--version', '-v', '--yes', '-y', '--full'],
-  valueFlags: ['--ctx', '--prompts'],
+  valueFlags: ['--ctx', '--prompts', '--out', '--interval'],
   optionalValueFlags: ['--card'],
 });
 const json = parsed.flags.has('--json');
@@ -127,8 +132,15 @@ try {
     else if (!res.length) console.log('No loaded model to measure. Load one in LM Studio or Ollama first.');
     else if (parsed.flags.has('--card')) {
       const snap = await snapshot();
-      const fmt = values['--card'] === 'md' ? 'md' : 'text';
-      console.log(formatBenchCard(snap, res, { format: fmt }));
+      const fmt = values['--card'] || 'text';
+      if (fmt === 'svg') {
+        const outPath = values['--out'] || 'llm-doctor-card.svg';
+        const svg = formatBenchSvg(snap, res);
+        if (outPath === '-') console.log(svg);
+        else { writeFileSync(outPath, svg, 'utf8'); console.log(green(`Saved SVG card to ${outPath}`)); }
+      } else {
+        console.log(formatBenchCard(snap, res, { format: fmt }));
+      }
     } else for (const r of res) {
       console.log(`${bold(r.model)} ${dim(`(${r.runtime}, ${r.ctx ?? '?'} ctx)`)}`);
       const promptNote = r.promptTps ? `, prompt ${Math.round(r.promptTps)} tokens/s` : '';
@@ -163,8 +175,20 @@ try {
     const prompts = values['--prompts'] ? loadEvalPrompts(values['--prompts']) : DEFAULT_EVAL_PROMPTS;
     const report = await evaluateModels({ models: positional.slice(1), ctx: ctxVal, prompts, log });
     if (json) console.log(JSON.stringify(report, null, 2));
-    else if (parsed.flags.has('--card')) console.log(formatEvalReport(report, { format: 'md' }));
-    else console.log(formatEvalReport(report, { format: 'text', full: parsed.flags.has('--full') }));
+    else if (parsed.flags.has('--card')) {
+      if (values['--card'] === 'svg') {
+        const outPath = values['--out'] || 'llm-doctor-eval.svg';
+        const svg = formatEvalSvg(report);
+        if (outPath === '-') console.log(svg);
+        else { writeFileSync(outPath, svg, 'utf8'); console.log(green(`Saved SVG card to ${outPath}`)); }
+      } else {
+        console.log(formatEvalReport(report, { format: 'md' }));
+      }
+    } else console.log(formatEvalReport(report, { format: 'text', full: parsed.flags.has('--full') }));
+  } else if (cmd === 'watch') {
+    const sec = Object.hasOwn(values, '--interval') ? Number(values['--interval']) : 2;
+    if (!Number.isFinite(sec) || sec <= 0) throw new Error('--interval must be a positive number of seconds.');
+    await watch({ intervalSec: sec });
   } else {
     console.error(`Unknown command "${cmd}".\n\n${HELP}`);
     process.exitCode = 2;
