@@ -88,7 +88,10 @@ export const lmstudio = {
         messages: [{ role: 'user', content: prompt }] },
     });
     if (!res?.stats) throw new Error(`LM Studio did not answer the benchmark request for "${id}".`);
-    return { tps: res.stats.tokens_per_second, ttft: res.stats.time_to_first_token, tokens: res.usage?.completion_tokens };
+    const promptTps = res.usage?.prompt_tokens && res.stats.time_to_first_token > 0
+      ? res.usage.prompt_tokens / res.stats.time_to_first_token
+      : null;
+    return { tps: res.stats.tokens_per_second, ttft: res.stats.time_to_first_token, tokens: res.usage?.completion_tokens, ...(promptTps ? { promptTps } : {}) };
   },
 };
 
@@ -182,10 +185,14 @@ export const ollama = {
         options: { num_predict: maxTokens, temperature: 0, ...(model.ctx && { num_ctx: model.ctx }) } },
     });
     if (!res?.eval_count) throw new Error(`Ollama did not answer the benchmark request for "${id}".`);
+    const promptTps = res.prompt_eval_count && res.prompt_eval_duration > 0
+      ? res.prompt_eval_count / (res.prompt_eval_duration / 1e9)
+      : null;
     return {
       tps: res.eval_count / (res.eval_duration / 1e9),
       ttft: ((res.load_duration || 0) + (res.prompt_eval_duration || 0)) / 1e9,
       tokens: res.eval_count,
+      ...(promptTps ? { promptTps } : {}),
     };
   },
 };

@@ -25,22 +25,42 @@ export async function snapshot() {
     ollama: { server: await ollama.serverUp() },
   };
   const models = [];
+  const orphanEngines = [];
   if (runtimes.lmstudio.cli) {
     const loaded = lmstudio.loaded();
-    const running = loaded.length ? engines() : [];
+    const running = engines();
+    const matchedPids = new Set();
     for (const m of loaded) {
       const e = engineFor(running, m);
+      if (e) matchedPids.add(e.pid);
       const share = e?.share ?? null;
       const est = lmstudio.estimate(m.key, m.ctx);
       // For a split model the estimate is too low: the engine holds 1.3 GB of VRAM with no layer on the GPU.
       const heldGB = isSplit({ share })
         ? processVramGB(e.pid) ?? lmstudio.estimate(m.key, m.ctx, gpuRatio(share))?.gpuGB
         : est?.gpuGB;
-      models.push({ ...m, share, locked: e?.locked, loadMode: e?.loadMode, est, heldGB });
+      models.push({
+        ...m,
+        share,
+        locked: e?.locked,
+        loadMode: e?.loadMode,
+        ...(e?.flashAttn !== undefined ? { flashAttn: e.flashAttn } : {}),
+        ...(e?.kvTypeK ? { kvTypeK: e.kvTypeK } : {}),
+        ...(e?.kvTypeV ? { kvTypeV: e.kvTypeV } : {}),
+        ...(e?.kvOffload === false ? { kvOffload: false } : {}),
+        est,
+        heldGB,
+      });
+    }
+    const norm = (p) => (p || '').replace(/\\/g, '/').toLowerCase();
+    for (const e of running) {
+      if (matchedPids.has(e.pid)) continue;
+      if (loaded.some((m) => m.path && norm(e.path).endsWith(norm(m.path)))) continue;
+      orphanEngines.push({ pid: e.pid, path: e.path, vramGB: processVramGB(e.pid) });
     }
   }
   if (runtimes.ollama.server) models.push(...(await ollama.loaded()));
-  const snap = { ...sys, runtimes, models };
+  const snap = { ...sys, runtimes, models, ...(orphanEngines.length ? { orphanEngines } : {}) };
 
   // Only for models that do not fit: find the context that would.
   if (snap.gpu) {

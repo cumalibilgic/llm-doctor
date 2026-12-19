@@ -84,10 +84,12 @@ try {
     else if (!res.length) console.log('No loaded model to measure. Load one in LM Studio or Ollama first.');
     else for (const r of res) {
       console.log(`${bold(r.model)} ${dim(`(${r.runtime}, ${r.ctx ?? '?'} ctx)`)}`);
-      console.log(`  ${bold(r.tps.toFixed(1))} tokens/s ${dim(`(${r.tpsMin.toFixed(1)}–${r.tpsMax.toFixed(1)} over 3 runs)`)}, first token after ${r.ttft.toFixed(2)} s`);
+      const promptNote = r.promptTps ? `, prompt ${Math.round(r.promptTps)} tokens/s` : '';
+      console.log(`  ${bold(r.tps.toFixed(1))} tokens/s ${dim(`(${r.tpsMin.toFixed(1)}–${r.tpsMax.toFixed(1)} over 3 runs)`)}, first token after ${r.ttft.toFixed(2)} s${promptNote}`);
       const g = r.gpuLoad;
       const parts = g ? [g.clockMHz && `${Math.round(g.clockMHz)} MHz`,
-        g.powerW && `${Math.round(g.powerW)} W${g.limitW ? ` of at most ${Math.round(g.limitW)} W` : ''}`].filter(Boolean) : [];
+        g.powerW && `${Math.round(g.powerW)} W${g.limitW ? ` of at most ${Math.round(g.limitW)} W` : ''}`,
+        g.tempC != null && `${Math.round(g.tempC)} °C${g.tempC >= 85 ? ' (hot: may throttle)' : ''}`].filter(Boolean) : [];
       if (parts.length) console.log(dim(`  GPU while measuring: ${parts.join(', ')}${r.onBattery ? ' (on battery)' : ''}`));
     }
   } else if (cmd === 'tune') {

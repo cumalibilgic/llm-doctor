@@ -351,3 +351,61 @@ test('CLI arg parser supports --ctx=..., --ctx ..., --version and flags', () => 
   assert.equal(b.values['--ctx'], '4096');
   assert.equal(b.unknown, '--bogus');
 });
+
+test('parseEngine extracts Flash Attention and KV cache flags', () => {
+  const on = parseEngine('llama-server -m a.gguf -ngl 33 -fa -ctk q8_0 -ctv q8_0');
+  assert.equal(on.flashAttn, true);
+  assert.equal(on.kvTypeK, 'q8_0');
+  assert.equal(on.kvTypeV, 'q8_0');
+  assert.equal(on.kvOffload, undefined);
+
+  const off = parseEngine('llama-server -m a.gguf -ngl 33 --flash-attn=off --no-kv-offload');
+  assert.equal(off.flashAttn, false);
+  assert.equal(off.kvOffload, false);
+});
+
+test('KV cache and Flash Attention diagnostics fire appropriately', () => {
+  const noOff = diagnose(base({ models: [lm(4096, 6.0, { kvOffload: false })] })).find((x) => /KV cache on the CPU/.test(x.title));
+  assert.equal(noOff.level, 'warn');
+
+  const noFa = diagnose(base({ models: [lm(16384, 6.5, { flashAttn: false })] })).find((x) => /Flash Attention is disabled/.test(x.title));
+  assert.equal(noFa.level, 'warn');
+
+  const f16 = diagnose(base({ models: [lm(16384, 6.5)] })).find((x) => /f16 KV cache/.test(x.title));
+  assert.equal(f16.level, 'info');
+
+  const tuned = diagnose(base({ models: [lm(16384, 6.5, { flashAttn: true, kvTypeK: 'q8_0', kvTypeV: 'q8_0' })] }));
+  assert.deepEqual(tuned.map((x) => x.level), ['ok']);
+});
+
+test('orphan llama-server processes holding VRAM are flagged without blaming other programs', () => {
+  const f = diagnose(base({ gpu: { ...base().gpu, vramUsedGB: 3.5 }, orphanEngines: [{ pid: 9999, path: 'x.gguf', vramGB: 3.2 }] }));
+  const orphan = f.find((x) => /PID 9999/.test(x.title));
+  assert.equal(orphan.level, 'warn');
+  assert.match(orphan.title, /PID 9999.*3\.2 GB/);
+  assert.match(orphan.fix[0], /Stop-Process -Id 9999/);
+  assert.ok(!f.some((x) => /Other programs/.test(x.title)));
+});
+
+test('parseGpuSamples reads 4-column temperature samples too', () => {
+  assert.deepEqual(parseGpuSamples('2100, 110, 115, 86\n2100, 112, 115, 88\n'), {
+    clockMHz: 2100, powerW: 111, limitW: 115, tempC: 87,
+  });
+});
+
+test('bench returns promptTps when runtime provides prompt token timings', async () => {
+  const { lmstudio, ollama } = await import('../src/runtimes.mjs');
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url) => {
+    if (url.includes('/api/generate')) {
+      return { ok: true, json: async () => ({ eval_count: 50, eval_duration: 1e9, prompt_eval_count: 300, prompt_eval_duration: 5e8 }) };
+    }
+    return { ok: true, json: async () => ({ stats: { tokens_per_second: 42, time_to_first_token: 0.5 }, usage: { prompt_tokens: 200, completion_tokens: 50 } }) };
+  };
+  try {
+    assert.equal((await ollama.bench({ id: 'x', ctx: 4096 })).promptTps, 600);
+    assert.equal((await lmstudio.bench('x')).promptTps, 400);
+  } finally {
+    globalThis.fetch = real;
+  }
+});

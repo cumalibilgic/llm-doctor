@@ -17,7 +17,8 @@ export function otherVramGB(snap) {
   // heldGB is for the share that is really on the GPU (measured on Windows, else estimated); est is for all of it.
   // Without LM Studio's estimate, the weights alone are a floor: better than counting the model as 0.
   const models = snap.models.reduce((s, m) => s + (m.runtime === 'ollama' ? m.vramGB || 0 : m.heldGB ?? m.est?.gpuGB ?? m.sizeGB ?? 0), 0);
-  return Math.max(0, snap.gpu.vramUsedGB - models);
+  const orphans = (snap.orphanEngines || []).reduce((s, o) => s + (o.vramGB || 0), 0);
+  return Math.max(0, snap.gpu.vramUsedGB - models - orphans);
 }
 
 /** Known to have nothing on the GPU. A model whose share could not be read is not counted. */
@@ -199,6 +200,52 @@ const rules = [
           ...(m.ctx ? [`Set parallel slots to 1 if you run one chat at a time: lms load ${m.key} -c ${m.ctx} --parallel 1 --gpu max`] : []),
           'In the LM Studio app: lower Max Concurrent Predictions (Parallel) to 1 in the model\'s load settings.',
         ],
+      };
+    });
+  },
+
+  function orphanEngine(s) {
+    return (s.orphanEngines || []).map((o) => {
+      const vram = o.vramGB ? ` holding ${gb(o.vramGB)} of VRAM` : '';
+      return {
+        level: o.vramGB >= 0.5 ? 'warn' : 'info',
+        title: `Unloaded llama-server process (PID ${o.pid}) is still running${vram}`,
+        why: 'Leftover engine processes can keep VRAM and RAM locked even after a model was unloaded.',
+        fix: [s.platform === 'win32' ? `Stop it if unused: Stop-Process -Id ${o.pid}` : `Stop it if unused: kill ${o.pid}`],
+      };
+    });
+  },
+
+  function kvNotOffloaded(s) {
+    return s.models.filter((m) => m.runtime === 'lmstudio' && !isOnCpu(m) && m.kvOffload === false).map((m) => ({
+      level: 'warn',
+      title: `${m.key} keeps its KV cache on the CPU`,
+      why: 'Even with model weights on the GPU, keeping the KV cache in system RAM forces every generated token to read conversation memory over PCIe.',
+      fix: ['In LM Studio: enable "Offload KV Cache to GPU" in the model\'s load settings, then load it again.'],
+    }));
+  },
+
+  function kvCacheOptimization(s) {
+    return s.models.filter((m) => {
+      if (m.runtime !== 'lmstudio' || !m.share || isOnCpu(m)) return false;
+      const over = !!(s.gpu && m.est && m.est.gpuGB > vramBudgetGB(s, m));
+      const f16Kv = (!m.kvTypeK || /^f16$/i.test(m.kvTypeK)) || (!m.kvTypeV || /^f16$/i.test(m.kvTypeV));
+      return m.flashAttn === false || ((over || m.ctx >= 16384) && f16Kv);
+    }).map((m) => {
+      const over = !!(s.gpu && m.est && m.est.gpuGB > vramBudgetGB(s, m));
+      if (m.flashAttn === false) {
+        return {
+          level: over || m.ctx >= 16384 ? 'warn' : 'info',
+          title: `Flash Attention is disabled on ${m.key}`,
+          why: 'Without Flash Attention, prompt processing slows down on longer contexts and KV cache memory cannot be quantized.',
+          fix: ['In LM Studio: turn on "Flash Attention" in the model\'s load settings, then load it again.'],
+        };
+      }
+      return {
+        level: 'info',
+        title: `${m.key} uses unquantized f16 KV cache`,
+        why: 'With long contexts or tight VRAM, f16 KV cache takes twice as much memory as Q8_0. Quantizing KV cache (with Flash Attention enabled) cuts context VRAM roughly in half.',
+        fix: ['In LM Studio: turn on "Flash Attention" and set K/V Cache Quantization to Q8_0 in the model\'s load settings.'],
       };
     });
   },
