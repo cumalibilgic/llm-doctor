@@ -144,3 +144,88 @@ export function formatEvalSvg(report) {
   <text x="${width - 24}" y="${height - 12}" text-anchor="end" fill="#6e7681" font-size="11">github.com/cumalibilgic/llm-doctor</text>
 </svg>`;
 }
+
+/** Pair before/after benchmark and snapshot results per model. */
+export function pairBenchResults(beforeSnap, beforeBench, afterSnap, afterBench) {
+  return (beforeBench || []).map((b) => {
+    const a = (afterBench || []).find((x) => x.model === b.model && x.runtime === b.runtime)
+      || (afterBench || []).find((x) => x.model === b.model);
+    if (!a) return null;
+    const speedup = b.tps > 0 ? a.tps / b.tps : null;
+    return {
+      model: b.model,
+      runtime: b.runtime,
+      beforeTps: b.tps,
+      afterTps: a.tps,
+      speedup,
+      beforeCtx: b.ctx,
+      afterCtx: a.ctx,
+      beforeShare: modelShareLabel(beforeSnap, b),
+      afterShare: modelShareLabel(afterSnap, a),
+    };
+  }).filter(Boolean);
+}
+
+/** Format before/after speed gains as terminal text or a Markdown table. */
+export function formatBeforeAfterCard(pairs, snap, { format = 'text' } = {}) {
+  const hardware = `${gpuSummary(snap)} · ${gb(snap?.ram?.totalGB || 0)} RAM`;
+  if (format === 'md') {
+    const lines = [
+      '### llm-doctor before → after',
+      `**Machine:** ${hardware}`,
+      '',
+      '| Model | Before | After | Speedup |',
+      '|---|---|---|---:|',
+    ];
+    for (const p of pairs) {
+      const bMeta = [p.beforeCtx && `${p.beforeCtx} ctx`, p.beforeShare].filter(Boolean).join(', ');
+      const aMeta = [p.afterCtx && `${p.afterCtx} ctx`, p.afterShare].filter(Boolean).join(', ');
+      const bStr = `${p.beforeTps.toFixed(1)} tok/s${bMeta ? ` (${bMeta})` : ''}`;
+      const aStr = `${p.afterTps.toFixed(1)} tok/s${aMeta ? ` (${aMeta})` : ''}`;
+      const gain = p.speedup ? `${p.speedup.toFixed(2)}×` : '-';
+      lines.push(`| ${p.model} | ${bStr} | ${aStr} | **${gain}** |`);
+    }
+    return lines.join('\n');
+  }
+
+  const lines = [`Before → After (${hardware})`];
+  for (const p of pairs) {
+    const gain = p.speedup ? ` (${p.speedup.toFixed(2)}×)` : '';
+    const shareDiff = p.beforeShare && p.afterShare && p.beforeShare !== p.afterShare
+      ? `  [${p.beforeShare} → ${p.afterShare}]`
+      : '';
+    lines.push(`  ${p.model}: ${p.beforeTps.toFixed(1)} → ${p.afterTps.toFixed(1)} tok/s${gain}${shareDiff}`);
+  }
+  return lines.join('\n');
+}
+
+/** Render a dark-mode SVG card highlighting before → after speedup. */
+export function formatBeforeAfterSvg(pairs, snap) {
+  const rowH = 82;
+  const headerH = 88;
+  const footerH = 34;
+  const width = 760;
+  const height = headerH + Math.max(1, pairs.length) * rowH + footerH;
+  const hardware = `${gpuSummary(snap)} · ${gb(snap?.ram?.totalGB || 0)} RAM`;
+
+  const rows = pairs.map((p, i) => {
+    const y = headerH + i * rowH;
+    const bMeta = [p.beforeCtx && `${p.beforeCtx} ctx`, p.beforeShare].filter(Boolean).join(' · ');
+    const aMeta = [p.afterCtx && `${p.afterCtx} ctx`, p.afterShare].filter(Boolean).join(' · ');
+    const gain = p.speedup ? `${p.speedup.toFixed(2)}×` : '';
+    return `
+  <rect x="24" y="${y}" width="${width - 48}" height="${rowH - 12}" rx="10" fill="#161b22" stroke="#30363d"/>
+  <text x="42" y="${y + 25}" fill="#f0f6fc" font-size="16" font-weight="600">${esc(p.model)}</text>
+  <text x="42" y="${y + 46}" fill="#f85149" font-size="13">${esc(`Before: ${p.beforeTps.toFixed(1)} tok/s${bMeta ? ` (${bMeta})` : ''}`)}</text>
+  <text x="42" y="${y + 63}" fill="#3fb950" font-size="13">${esc(`After:  ${p.afterTps.toFixed(1)} tok/s${aMeta ? ` (${aMeta})` : ''}`)}</text>
+  <text x="${width - 42}" y="${y + 44}" text-anchor="end" fill="#3fb950" font-size="24" font-weight="700">${esc(gain)}</text>`;
+  }).join('');
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" font-family="ui-sans-serif, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif">
+  <rect width="${width}" height="${height}" rx="14" fill="#0d1117"/>
+  <text x="24" y="38" fill="#f0f6fc" font-size="20" font-weight="700">llm-doctor fix · before → after</text>
+  <text x="24" y="62" fill="#8b949e" font-size="13">${esc(hardware)}</text>
+  <line x1="24" y1="76" x2="${width - 24}" y2="76" stroke="#21262d"/>${rows}
+  <text x="${width - 24}" y="${height - 12}" text-anchor="end" fill="#6e7681" font-size="11">github.com/cumalibilgic/llm-doctor</text>
+</svg>`;
+}

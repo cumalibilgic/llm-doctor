@@ -4,7 +4,7 @@ import { writeFileSync } from 'node:fs';
 import { doctor, snapshot } from '../src/doctor.mjs';
 import { bench, tune, parseContexts } from '../src/tune.mjs';
 import { planFixes, applyFixes } from '../src/fix.mjs';
-import { formatBenchCard, formatBenchSvg, formatEvalSvg } from '../src/card.mjs';
+import { formatBenchCard, formatBenchSvg, formatEvalSvg, pairBenchResults, formatBeforeAfterCard, formatBeforeAfterSvg } from '../src/card.mjs';
 import { evaluateModels, loadEvalPrompts, formatEvalReport, DEFAULT_EVAL_PROMPTS } from '../src/eval.mjs';
 import { watch } from '../src/watch.mjs';
 import { gb, parseCliArgs } from '../src/util.mjs';
@@ -35,13 +35,14 @@ Options:
   --card[=md|svg]   print a shareable card (terminal box, Markdown, or SVG file)
   --out <file>      output path when using --card=svg (default: llm-doctor-card.svg)
   --interval <sec>  refresh interval in seconds for watch (default: 2)
+  --bench           measure before and after speed in fix
   --yes, -y         apply fixes without prompting
   --json            machine-readable output
   --version         show version
   --help            this text`;
 
 const parsed = parseCliArgs(process.argv.slice(2), {
-  flags: ['--json', '--help', '-h', '--version', '-v', '--yes', '-y', '--full'],
+  flags: ['--json', '--help', '-h', '--version', '-v', '--yes', '-y', '--full', '--bench'],
   valueFlags: ['--ctx', '--prompts', '--out', '--interval', '--max-tokens'],
   optionalValueFlags: ['--card'],
 });
@@ -102,19 +103,24 @@ try {
   } else if (cmd === 'fix') {
     const { snap, findings } = await doctor();
     const actions = planFixes(snap);
+    const doBench = parsed.flags.has('--bench');
     if (!actions.length) {
       if (json) console.log(JSON.stringify({ actions: [], applied: [], findings }, null, 2));
       else console.log(green('No automatic runtime fixes are needed right now.'));
     } else if (json && !parsed.flags.has('--yes') && !parsed.flags.has('-y')) {
       console.log(JSON.stringify({ actions, applied: [], findings }, null, 2));
     } else {
+      const beforeBench = doBench ? await bench({ log }) : null;
       const applied = await applyFixes(actions, {
         yes: parsed.flags.has('--yes') || parsed.flags.has('-y'),
         log,
       });
-      const after = applied.some((a) => a.status === 'applied') ? await doctor() : null;
+      const anyApplied = applied.some((a) => a.status === 'applied');
+      const after = anyApplied ? await doctor() : null;
+      const afterBench = doBench && anyApplied ? await bench({ log }) : null;
+      const comparison = beforeBench && afterBench ? pairBenchResults(snap, beforeBench, after.snap, afterBench) : null;
       if (json) {
-        console.log(JSON.stringify({ actions, applied, ...(after ? { after } : {}) }, null, 2));
+        console.log(JSON.stringify({ actions, applied, ...(after ? { after } : {}), ...(comparison ? { comparison } : {}) }, null, 2));
       } else {
         for (const a of applied) {
           const badge = a.status === 'applied' ? green('✔') : a.status === 'skipped' ? dim('–') : red('✖');
@@ -124,6 +130,18 @@ try {
           console.log();
           printSystem(after.snap);
           printFindings(after.findings, after.snap.models.length);
+        }
+        if (comparison?.length) {
+          console.log();
+          if (parsed.flags.has('--card') && values['--card'] === 'svg') {
+            const outPath = values['--out'] || 'llm-doctor-before-after.svg';
+            const svg = formatBeforeAfterSvg(comparison, after.snap);
+            if (outPath === '-') console.log(svg);
+            else { writeFileSync(outPath, svg, 'utf8'); console.log(green(`Saved before/after SVG card to ${outPath}`)); }
+          } else {
+            const fmt = values['--card'] === 'md' ? 'md' : 'text';
+            console.log(formatBeforeAfterCard(comparison, after.snap, { format: fmt }));
+          }
         }
       }
     }
