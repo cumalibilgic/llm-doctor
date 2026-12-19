@@ -1,11 +1,13 @@
 // What the machine has and what is using it: RAM, the GPU, the biggest processes.
 import os from 'node:os';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { run, toGB, parseNum, median } from './util.mjs';
 
 const isWin = process.platform === 'win32';
+const isMac = process.platform === 'darwin';
 const isLinux = process.platform === 'linux';
+const MIN_DISCRETE_VRAM_GB = 2;
 
 /**
  * RAM macOS can hand out at once, from `vm_stat`, in bytes; null when it cannot be read. Pages count
@@ -63,20 +65,134 @@ export function nvidiaGpus() {
   return parseNvidiaGpus(out);
 }
 
+/** Parse `pmset -g batt` output on macOS. */
+export function parseMacBattery(text) {
+  if (!text) return null;
+  if (/Battery Power/i.test(text)) return true;
+  if (/AC Power/i.test(text)) return false;
+  return null;
+}
+
+/** Parse `/sys/class/power_supply/BAT<n>/status` values on Linux. */
+export function parseLinuxBattery(statuses) {
+  const list = (statuses || []).map((s) => s.trim()).filter(Boolean);
+  if (!list.length) return null;
+  if (list.some((s) => /^Discharging$/i.test(s))) return true;
+  if (list.some((s) => /^(Charging|Full|Not charging)$/i.test(s))) return false;
+  return null;
+}
+
+function linuxBattery() {
+  try {
+    const entries = readdirSync('/sys/class/power_supply').filter((d) => /^BAT/i.test(d));
+    const statuses = entries.map((d) => {
+      try { return readFileSync(`/sys/class/power_supply/${d}/status`, 'utf8'); } catch { return ''; }
+    });
+    return parseLinuxBattery(statuses);
+  } catch {
+    return null;
+  }
+}
+
+/** Parse Apple Silicon GPU & Metal unified memory limit from macOS tools. */
+export function parseMacGpu({ profilerJson, wiredLimitMB, totalMemBytes, vmStatText }) {
+  let displays = [];
+  try { displays = JSON.parse(profilerJson || '{}').SPDisplaysDataType || []; } catch { return null; }
+  const apple = displays.find((d) => /apple/i.test(d.spdisplays_vendor || '') || /apple/i.test(d.sppci_model || ''));
+  if (!apple) return null;
+  const totalGB = toGB(totalMemBytes || 0);
+  if (!totalGB) return null;
+  const limitMB = Number(wiredLimitMB);
+  // macOS reserves ~67% of unified memory up to 32 GB and ~75% above 32 GB when iogpu.wired_limit_mb is 0/unset.
+  const vramTotalGB = Number.isFinite(limitMB) && limitMB > 0
+    ? limitMB / 1024
+    : totalGB * (totalGB > 32 ? 0.75 : 0.67);
+  const pageSize = Number(vmStatText?.match(/page size of (\d+) bytes/)?.[1]);
+  const wiredPages = Number(vmStatText?.match(/^Pages wired down:\s+(\d+)/m)?.[1]);
+  const wiredBytes = Number.isFinite(pageSize) && Number.isFinite(wiredPages) ? pageSize * wiredPages : 0;
+  return {
+    vendor: 'apple',
+    unified: true,
+    name: apple.sppci_model || 'Apple GPU',
+    vramTotalGB,
+    vramUsedGB: toGB(wiredBytes),
+  };
+}
+
+function macGpu() {
+  if (!isMac) return null;
+  return parseMacGpu({
+    profilerJson: run('system_profiler', ['SPDisplaysDataType', '-json'], { timeout: 10_000 }),
+    wiredLimitMB: run('sysctl', ['-n', 'iogpu.wired_limit_mb']),
+    totalMemBytes: os.totalmem(),
+    vmStatText: run('vm_stat', []),
+  });
+}
+
+/** Parse AMD GPU entries read from Linux `/sys/class/drm/card<n>/device`. */
+export function parseLinuxAmdSysfs(cards) {
+  const list = (cards || []).map((c) => {
+    if (!/^0x1002$/i.test((c.vendor || '').trim())) return null;
+    const total = Number(c.vramTotalBytes), used = Number(c.vramUsedBytes);
+    if (!Number.isFinite(total) || !Number.isFinite(used)) return null;
+    const vramTotalGB = toGB(total);
+    if (vramTotalGB < MIN_DISCRETE_VRAM_GB) return null;
+    return { vendor: 'amd', name: (c.name || '').trim() || 'AMD GPU', vramTotalGB, vramUsedGB: toGB(used) };
+  }).filter(Boolean).sort((a, b) => b.vramTotalGB - a.vramTotalGB);
+  return list[0] || null;
+}
+
+/** Parse `rocm-smi --showmeminfo vram --showproductname --json` fallback on Linux. */
+export function parseRocmSmi(jsonText) {
+  let data;
+  try { data = JSON.parse(jsonText || '{}'); } catch { return null; }
+  const gpus = Object.values(data).map((card) => {
+    const total = Number(card['VRAM Total Memory (B)']);
+    const used = Number(card['VRAM Total Used Memory (B)']);
+    if (!Number.isFinite(total) || !Number.isFinite(used)) return null;
+    const vramTotalGB = toGB(total);
+    if (vramTotalGB < MIN_DISCRETE_VRAM_GB) return null;
+    return { vendor: 'amd', name: card['Card series'] || card['Card model'] || 'AMD GPU', vramTotalGB, vramUsedGB: toGB(used) };
+  }).filter(Boolean).sort((a, b) => b.vramTotalGB - a.vramTotalGB);
+  return gpus[0] || null;
+}
+
+function linuxAmdGpu() {
+  if (!isLinux) return null;
+  try {
+    const cards = readdirSync('/sys/class/drm').filter((d) => /^card\d+$/.test(d)).map((d) => {
+      const read = (f) => { try { return readFileSync(`/sys/class/drm/${d}/device/${f}`, 'utf8'); } catch { return ''; } };
+      return {
+        vendor: read('vendor'),
+        vramTotalBytes: read('mem_info_vram_total'),
+        vramUsedBytes: read('mem_info_vram_used'),
+        name: read('product_name') || read('marketing_name'),
+      };
+    });
+    const found = parseLinuxAmdSysfs(cards);
+    if (found) return found;
+  } catch {}
+  return parseRocmSmi(run('rocm-smi', ['--showmeminfo', 'vram', '--showproductname', '--json']));
+}
+
 export function gpu() {
-  return nvidiaGpus().primary;
+  return nvidiaGpus().primary ?? macGpu() ?? linuxAmdGpu();
 }
 
 export function parseOnBattery(text) {
   return { Offline: true, Online: false }[text?.trim()] ?? null;
 }
 
-/** Windows only: true when the laptop runs on its battery, false when plugged in, null when unknown. */
+/** True when the laptop runs on its battery, false when plugged in, null when unknown. */
 export function onBattery() {
-  if (!isWin) return null;
-  const out = run('powershell', ['-NoProfile', '-Command',
-    'Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SystemInformation]::PowerStatus.PowerLineStatus']);
-  return parseOnBattery(out);
+  if (isWin) {
+    const out = run('powershell', ['-NoProfile', '-Command',
+      'Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SystemInformation]::PowerStatus.PowerLineStatus']);
+    return parseOnBattery(out);
+  }
+  if (isMac) return parseMacBattery(run('pmset', ['-g', 'batt']));
+  if (isLinux) return linuxBattery();
+  return null;
 }
 
 /** Lines of "clock, power draw, power limit[, temp C]" to the median of each; null where the driver says [N/A]. */
@@ -176,13 +292,16 @@ function winSnapshotMetrics() {
 }
 
 export function snapshotSystem() {
-  const { primary, gpus } = nvidiaGpus();
-  const extra = isWin ? winSnapshotMetrics() : { onBattery: null, sharedGpu: null, processes: topProcesses() };
+  const nv = nvidiaGpus();
+  const primary = nv.primary ?? macGpu() ?? linuxAmdGpu();
+  const extra = isWin
+    ? winSnapshotMetrics()
+    : { onBattery: onBattery(), sharedGpu: null, processes: topProcesses() };
   return {
     platform: process.platform,
     ram: ram(),
     gpu: primary,
-    ...(gpus.length > 1 ? { gpus } : {}),
+    ...(nv.gpus.length > 1 ? { gpus: nv.gpus } : {}),
     sharedGpu: extra.sharedGpu,
     onBattery: extra.onBattery,
     processes: extra.processes,

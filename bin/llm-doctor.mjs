@@ -35,7 +35,11 @@ const model = positional[1];
 const log = json ? () => {} : (s) => console.log(dim(s));
 
 function printSystem(s) {
-  const g = s.gpu ? `${s.gpu.name}, ${gb(s.gpu.vramUsedGB)} of ${gb(s.gpu.vramTotalGB)} VRAM in use` : 'no NVIDIA GPU found';
+  const g = s.gpu
+    ? s.gpu.unified
+      ? `${s.gpu.name}, ${gb(s.gpu.vramUsedGB)} wired / ${gb(s.gpu.vramTotalGB)} Metal limit`
+      : `${s.gpu.name}, ${gb(s.gpu.vramUsedGB)} of ${gb(s.gpu.vramTotalGB)} VRAM in use`
+    : 'no supported GPU found';
   console.log(bold('Machine'));
   console.log(`  RAM  ${gb(s.ram.totalGB - s.ram.freeGB)} of ${gb(s.ram.totalGB)} in use`);
   console.log(`  GPU  ${g}`);

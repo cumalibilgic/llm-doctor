@@ -5,7 +5,10 @@ import { largestFittingCtx } from '../src/doctor.mjs';
 import { pickBest, parseContexts, tuneBudgetGB } from '../src/tune.mjs';
 import { parseEngine, parseProcess, blockCount, gpuShare, gpuRatio, engineFor } from '../src/engine.mjs';
 import { parseNum, parseCliArgs } from '../src/util.mjs';
-import { parseGpuSamples, parseVmStat, parseProcMeminfo, parseNvidiaGpus, ram } from '../src/system.mjs';
+import {
+  parseGpuSamples, parseVmStat, parseProcMeminfo, parseNvidiaGpus,
+  parseMacBattery, parseMacGpu, parseLinuxBattery, parseLinuxAmdSysfs, parseRocmSmi, ram,
+} from '../src/system.mjs';
 
 // A machine like the one this was first measured on: RTX 4070 Laptop (8 GB), 16 GB RAM.
 const base = (over = {}) => ({
@@ -408,4 +411,65 @@ test('bench returns promptTps when runtime provides prompt token timings', async
   } finally {
     globalThis.fetch = real;
   }
+});
+
+test('macOS battery and Apple Silicon GPU limit parsing', () => {
+  assert.equal(parseMacBattery("Now drawing from 'Battery Power'\n -InternalBattery-0 78%; discharging"), true);
+  assert.equal(parseMacBattery("Now drawing from 'AC Power'\n -InternalBattery-0 100%; charged"), false);
+  assert.equal(parseMacBattery(null), null);
+
+  const profilerJson = JSON.stringify({ SPDisplaysDataType: [{ sppci_model: 'Apple M3 Max', spdisplays_vendor: 'sppci_vendor_Apple' }] });
+  const vmStatText = 'Mach Virtual Memory Statistics: (page size of 16384 bytes)\nPages wired down:  131072.\n';
+  const def = parseMacGpu({ profilerJson, wiredLimitMB: '0', totalMemBytes: 64 * 2 ** 30, vmStatText });
+  assert.equal(def.vendor, 'apple');
+  assert.equal(def.unified, true);
+  assert.equal(def.vramTotalGB, 48);
+  assert.equal(def.vramUsedGB, 2);
+
+  const custom = parseMacGpu({ profilerJson, wiredLimitMB: String(40 * 1024), totalMemBytes: 64 * 2 ** 30, vmStatText });
+  assert.equal(custom.vramTotalGB, 40);
+
+  const intel = parseMacGpu({ profilerJson: JSON.stringify({ SPDisplaysDataType: [{ sppci_model: 'Intel UHD', spdisplays_vendor: 'Intel' }] }), wiredLimitMB: '0', totalMemBytes: 16 * 2 ** 30, vmStatText });
+  assert.equal(intel, null);
+});
+
+test('Linux battery and AMD GPU sysfs / rocm-smi parsing', () => {
+  assert.equal(parseLinuxBattery(['Discharging\n']), true);
+  assert.equal(parseLinuxBattery(['Charging\n']), false);
+  assert.equal(parseLinuxBattery([]), null);
+
+  const GiB = 2 ** 30;
+  const sysfs = parseLinuxAmdSysfs([
+    { vendor: '0x1002\n', vramTotalBytes: String(0.5 * GiB), vramUsedBytes: '1000', name: 'Radeon Graphics' },
+    { vendor: '0x1002\n', vramTotalBytes: String(16 * GiB), vramUsedBytes: String(4 * GiB), name: 'AMD Radeon RX 7800 XT\n' },
+  ]);
+  assert.deepEqual(sysfs, { vendor: 'amd', name: 'AMD Radeon RX 7800 XT', vramTotalGB: 16, vramUsedGB: 4 });
+
+  const rocm = parseRocmSmi(JSON.stringify({
+    card0: { 'Card series': 'AMD Radeon RX 7900 XTX', 'VRAM Total Memory (B)': String(24 * GiB), 'VRAM Total Used Memory (B)': String(6 * GiB) },
+  }));
+  assert.deepEqual(rocm, { vendor: 'amd', name: 'AMD Radeon RX 7900 XTX', vramTotalGB: 24, vramUsedGB: 6 });
+});
+
+test('Apple Silicon unified memory skips discrete-VRAM warnings and checks Metal fit', () => {
+  const mac = {
+    platform: 'darwin',
+    ram: { totalGB: 36, freeGB: 20 },
+    gpu: { vendor: 'apple', unified: true, name: 'Apple M3 Pro', vramTotalGB: 27, vramUsedGB: 12 },
+    sharedGpu: null,
+    processes: [],
+    runtimes: { lmstudio: { cli: true, server: true }, ollama: { server: false } },
+    models: [lm(8192, 18)],
+  };
+  const f = diagnose(mac);
+  assert.deepEqual(f.map((x) => x.level), ['ok']);
+});
+
+test('AMD GPU Ollama split does not promise reload fixes it', () => {
+  const f = diagnose(base({
+    gpu: { vendor: 'amd', name: 'RX 7800 XT', vramTotalGB: 16, vramUsedGB: 6 },
+    models: [{ runtime: 'ollama', key: 'llama3:8b', ctx: 4096, sizeGB: 5, vramGB: 3, gpuPercent: 60 }],
+  }));
+  assert.equal(f[0].level, 'error');
+  assert.ok(!f[0].fix.some((x) => x.includes('There is room')));
 });
