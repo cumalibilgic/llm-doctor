@@ -7,6 +7,7 @@ export const SPILL_SHARED_GB = 0.35; // shared GPU memory above this, with VRAM 
 export const STAGING_GB = 0.55;      // without mmap the engine keeps a transfer buffer there (measured: 0.54 GB)
 export const VRAM_USABLE_FREE = 1.05;
 export const FAR_OVER = 1.15;        // estimates this far over the budget are an error, below it a warning
+export const SMALL_SPLIT = 85;       // % on the GPU from which a split costs little (measured: 10-18% of the speed)
 export const OTHERS_VRAM_GB = 1.5;
 export const RAM_LOW_FRACTION = 0.12;
 
@@ -109,16 +110,20 @@ const rules = [
     return s.models.filter((m) => m.runtime === 'ollama' && m.gpuPercent < 100 && (s.gpu || !isOnCpu(m))).map((m) => {
       // ps reports the VRAM this model holds now, so what is free plus that is what it could have.
       const room = s.gpu ? s.gpu.vramTotalGB * VRAM_USABLE - s.gpu.vramUsedGB + m.vramGB : null;
-      const all = m.gpuPercent === 0;
+      const all = m.gpuPercent === 0, small = m.gpuPercent >= SMALL_SPLIT;
       const smaller = [
         ...(m.ctx > 4096 ? ['Lower the context, e.g. /set parameter num_ctx 4096 in "ollama run", or OLLAMA_CONTEXT_LENGTH=4096.'] : []),
-        'Use a smaller quantization tag of the same model, or a smaller model.',
+        small
+          ? 'If it is fast enough for you, leave it as it is. A smaller quantization may fit completely, but can answer less well.'
+          : 'Use a smaller quantization tag of the same model, or a smaller model.',
       ];
       return {
-        level: m.gpuPercent < 90 ? 'error' : 'warn',
+        level: small ? 'warn' : 'error',
         title: all ? `${m.key} runs entirely on the CPU` : `${m.key}: ${100 - m.gpuPercent}% of the model runs on the CPU`,
         why: (all ? 'None of it is in VRAM. ' : `Only ${gb(m.vramGB)} of ${gb(m.sizeGB)} is in VRAM, and every token has to wait for the CPU part. `) +
-          'On an RTX 4070 laptop, a 3B model dropped from 92 tokens/s to 31 with half on the GPU, and to 17 on the CPU alone.',
+          (small
+            ? 'With this little it costs some speed, not most of it: one of 29 layers of a 3B model made it about 10% slower with short texts and 18% with long ones.'
+            : 'On an RTX 4070 laptop, a 3B model dropped from 92 tokens/s to 31 with half on the GPU, and to 17 on the CPU alone.'),
         fix: room === null
           ? ['Look for a num_gpu setting in your app or Modelfile and remove it.', ...smaller]
           : m.sizeGB <= room
