@@ -69,13 +69,20 @@ export function gpuRatio(share) {
   return share.onGpu ? (share.onGpu / share.total).toFixed(3) : 'off';
 }
 
+/** "<pid> <command line>" to the engine's load settings and its process id. */
+export function parseProcess(line) {
+  const [, pid, command] = line.match(/^\s*(\d+)\s+(.*)$/) || [];
+  const e = command && parseEngine(command);
+  return e ? { ...e, pid: Number(pid) } : null;
+}
+
 /** Every running llama-server, with its GPU share when the model file could be read. */
 export function engines() {
   const out = process.platform === 'win32'
     ? run('powershell', ['-NoProfile', '-Command',
-      "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-CimInstance Win32_Process -Filter \"Name='llama-server.exe'\" | % { $_.CommandLine }"])
-    : run('ps', ['-axo', 'args=']);
-  return (out || '').split(/\r?\n/).filter((l) => l.includes('llama-server')).map(parseEngine).filter(Boolean)
+      "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-CimInstance Win32_Process -Filter \"Name='llama-server.exe'\" | % { [string]$_.ProcessId + ' ' + $_.CommandLine }"])
+    : run('ps', ['-axo', 'pid=,args=']);
+  return (out || '').split(/\r?\n/).filter((l) => l.includes('llama-server')).map(parseProcess).filter(Boolean)
     .map((e) => ({ ...e, share: gpuShare(e.gpuLayers, layersInFile(e.path)) }));
 }
 

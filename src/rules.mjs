@@ -13,7 +13,7 @@ export const RAM_LOW_FRACTION = 0.12;
 /** VRAM held by things other than the loaded models (desktop, browser, games...). */
 export function otherVramGB(snap) {
   if (!snap.gpu) return 0;
-  // heldGB is the estimate for the share that is really on the GPU; est is for all of it.
+  // heldGB is for the share that is really on the GPU (measured on Windows, else estimated); est is for all of it.
   // Without LM Studio's estimate, the weights alone are a floor: better than counting the model as 0.
   const models = snap.models.reduce((s, m) => s + (m.runtime === 'ollama' ? m.vramGB || 0 : m.heldGB ?? m.est?.gpuGB ?? m.sizeGB ?? 0), 0);
   return Math.max(0, snap.gpu.vramUsedGB - models);

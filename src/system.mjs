@@ -59,6 +59,15 @@ export function sharedGpuMemory() {
   return values.length ? { usedGB: toGB(Math.max(...values)) } : null;
 }
 
+/** Windows only: the VRAM one process really holds, or null when it cannot be read. */
+export function processVramGB(pid) {
+  if (!isWin || !Number.isInteger(pid)) return null;
+  const out = run('powershell', ['-NoProfile', '-Command',
+    `(Get-Counter '\\GPU Process Memory(pid_${pid}_*)\\Dedicated Usage').CounterSamples | % { $_.CookedValue }`]);
+  const values = (out || '').trim().split(/\r?\n/).filter(Boolean).map(Number).filter(Number.isFinite);
+  return values.length ? toGB(values.reduce((a, b) => a + b, 0)) : null;
+}
+
 /** The programs using the most RAM, with the processes of one program (a browser's tabs) added up. */
 export function topProcesses(n = 5) {
   const byName = new Map();

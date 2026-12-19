@@ -1,5 +1,5 @@
 // Gather a snapshot (the only part that touches the machine), then hand it to the rules.
-import { snapshotSystem } from './system.mjs';
+import { snapshotSystem, processVramGB } from './system.mjs';
 import { lmstudio, ollama } from './runtimes.mjs';
 import { engines, engineFor, gpuRatio } from './engine.mjs';
 import { diagnose, vramBudgetGB, isSplit } from './rules.mjs';
@@ -32,8 +32,11 @@ export async function snapshot() {
       const e = engineFor(running, m);
       const share = e?.share ?? null;
       const est = lmstudio.estimate(m.key, m.ctx);
-      const held = isSplit({ share }) ? lmstudio.estimate(m.key, m.ctx, gpuRatio(share)) : est;
-      models.push({ ...m, share, locked: e?.locked, loadMode: e?.loadMode, est, heldGB: held?.gpuGB });
+      // For a split model the estimate is too low: the engine holds 1.3 GB of VRAM with no layer on the GPU.
+      const heldGB = isSplit({ share })
+        ? processVramGB(e.pid) ?? lmstudio.estimate(m.key, m.ctx, gpuRatio(share))?.gpuGB
+        : est?.gpuGB;
+      models.push({ ...m, share, locked: e?.locked, loadMode: e?.loadMode, est, heldGB });
     }
   }
   if (runtimes.ollama.server) models.push(...(await ollama.loaded()));

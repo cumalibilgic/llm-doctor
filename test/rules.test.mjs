@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { diagnose, otherVramGB } from '../src/rules.mjs';
 import { largestFittingCtx } from '../src/doctor.mjs';
 import { pickBest, parseContexts, tuneBudgetGB } from '../src/tune.mjs';
-import { parseEngine, blockCount, gpuShare, gpuRatio, engineFor } from '../src/engine.mjs';
+import { parseEngine, parseProcess, blockCount, gpuShare, gpuRatio, engineFor } from '../src/engine.mjs';
 import { parseNum } from '../src/util.mjs';
 import { parseGpuSamples } from '../src/system.mjs';
 
@@ -159,6 +159,21 @@ test('a locked copy in RAM is a warning when RAM is low; Ollama gets no LM Studi
   assert.match(low.fix[0], /"Keep Model in Memory" and "Try mmap\(\)"/);
   assert.equal(copy({ models: [{ ...locked, locked: false }], ram: { totalGB: 15.7, freeGB: 0.6 } }).level, 'info');
   assert.deepEqual(copy({ models: [{ runtime: 'ollama', key: 'x', ctx: 4096, sizeGB: 5, vramGB: 5, gpuPercent: 100 }] }).fix, []);
+});
+
+test('VRAM the engine holds itself is not blamed on other programs', () => {
+  // Measured: no layer on the GPU, 2.35 GB of VRAM in use, 1.34 GB of it held by the engine.
+  const f = diagnose(base({ gpu: { ...base().gpu, vramUsedGB: 2.35 },
+    models: [lm(8192, 7.16, { share: { onGpu: 0, total: 33, percent: 0 }, heldGB: 1.34 })] }));
+  assert.ok(!f.some((x) => /Other programs/.test(x.title)));
+  assert.match(f[0].fix[0], /-c 8192 --gpu max/);
+});
+
+test('the process id is read with the command line', () => {
+  const e = parseProcess('  4321 /opt/llama-server --model /m/a.gguf --n-gpu-layers 17');
+  assert.equal(e.pid, 4321);
+  assert.equal(e.gpuLayers, 17);
+  assert.equal(parseProcess('4321 grep llama-server'), null);
 });
 
 test('the transfer buffer of a model loaded without mmap is not a spill', () => {
