@@ -544,3 +544,16 @@ test('layersInFile finds block_count past 1 MB (large tokenizer metadata)', asyn
     rmSync(p, { force: true });
   }
 });
+
+test('multi-model VRAM conflict names other loaded models to unload', () => {
+  const f = diagnose(base({
+    gpu: { ...base().gpu, vramUsedGB: 7.5 },
+    runtimes: { lmstudio: { cli: true, server: true }, ollama: { server: true } },
+    models: [
+      { runtime: 'ollama', key: 'qwen:7b', ctx: 4096, sizeGB: 5.5, vramGB: 3.0, gpuPercent: 55 },
+      { runtime: 'ollama', key: 'llama3.2:3b', ctx: 4096, sizeGB: 2.5, vramGB: 2.5, gpuPercent: 100 },
+    ],
+  }));
+  const split = f.find((x) => /qwen:7b/.test(x.title));
+  assert.ok(split.fix.some((x) => /Unload other loaded model\(s\) holding 2\.5 GB.*ollama stop llama3\.2:3b/.test(x)));
+});

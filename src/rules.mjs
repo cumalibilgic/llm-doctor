@@ -39,6 +39,22 @@ export function vramBudgetGB(snap, model) {
 
 const ramIsLow = ({ ram: { totalGB, freeGB } }) => freeGB / totalGB < RAM_LOW_FRACTION || freeGB < 1.5;
 
+/** Advice to unload other loaded models that are occupying significant VRAM. */
+function otherLoadedModelsFix(s, current) {
+  const others = (s.models || []).filter((x) => x !== current).map((x) => ({
+    model: x,
+    vram: x.runtime === 'ollama' ? (x.vramGB || 0) : (x.heldGB ?? x.est?.gpuGB ?? 0),
+  })).filter((x) => x.vram >= 0.5);
+  if (!others.length) return [];
+  const total = others.reduce((sum, x) => sum + x.vram, 0);
+  const cmds = others.map(({ model: x }) => x.runtime === 'ollama'
+    ? `ollama stop ${x.key}`
+    : x.runtime === 'lmstudio'
+    ? `lms unload ${x.id || x.key}`
+    : x.key);
+  return [`Unload other loaded model(s) holding ${gb(total)} of VRAM: ${cmds.join(', ')}`];
+}
+
 const rules = [
   function noRuntime(s) {
     if (s.runtimes.lmstudio.cli || s.runtimes.ollama.server || s.runtimes.llamacpp?.server) return;
@@ -70,7 +86,7 @@ const rules = [
           ? [`Put all of it on the GPU: lms load ${m.key} -c ${ctx} --gpu max`,
             'In the LM Studio app: set GPU Offload to the maximum in the model\'s load settings.',
             ...(s.gpu ? [] : ['If it does not fit: use a shorter context, a smaller quantization or a smaller model.'])]
-          : ['All of it does not seem to fit in VRAM: pick a smaller quantization or a smaller model.', 'To be sure, measure it: llm-doctor tune'],
+          : ['All of it does not seem to fit in VRAM: pick a smaller quantization or a smaller model.', 'To be sure, measure it: llm-doctor tune', ...otherLoadedModelsFix(s, m)],
       };
     });
   },
@@ -100,6 +116,7 @@ const rules = [
         const fix = m.fitCtx
           ? [`${far ? 'Load' : 'If you use long texts, load'} it with a context that fits: lms load ${m.key} -c ${m.fitCtx} --gpu max`]
           : ['Even a small context does not fit: pick a smaller quantization or a smaller model.'];
+        fix.push(...otherLoadedModelsFix(s, m));
         fix.push('Or free VRAM: close games and browsers with hardware acceleration, or unload other models.');
         out.push({ level: far ? 'error' : 'warn',
           title: `${m.key} ${far ? 'does not fit' : 'is a tight fit'} in VRAM at ${m.ctx} tokens of context`,
@@ -143,7 +160,7 @@ const rules = [
           : m.sizeGB <= room
           ? [`There is room for all of it now (about ${gb(room)}). Load it again: ollama stop ${m.key}, then use it as usual.`,
             'If it happens again, look for a num_gpu setting in your app or Modelfile and remove it.']
-          : smaller,
+          : [...smaller, ...otherLoadedModelsFix(s, m)],
       };
     });
   },

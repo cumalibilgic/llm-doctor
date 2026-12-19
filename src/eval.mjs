@@ -41,10 +41,16 @@ export const DEFAULT_EVAL_PROMPTS = [
   },
 ];
 
+/** Strip `<think>...</think>` reasoning blocks emitted by thinking models (Qwen3, DeepSeek-R1, etc.). */
+export function stripThinking(text) {
+  const s = String(text || '');
+  return s.replace(/<think>[\s\S]*?<\/think>/gi, '').trim();
+}
+
 /** Evaluate whether an answer matches an expectation (RegExp, /pattern/flags string, substring, or predicate). */
 export function checkExpect(answer, expect) {
   if (!expect) return null;
-  const text = String(answer || '');
+  const text = stripThinking(answer);
   if (typeof expect === 'function') return !!expect(text);
   if (expect instanceof RegExp) return expect.test(text);
   if (typeof expect === 'string') {
@@ -128,7 +134,7 @@ export async function evaluateModels({
   models,
   ctx = 4096,
   prompts = DEFAULT_EVAL_PROMPTS,
-  maxTokens = 256,
+  maxTokens = 512,
   log = () => {},
   deps = defaultDeps(),
 } = {}) {
@@ -273,8 +279,9 @@ export function formatEvalReport(report, { format = 'text', full = false } = {})
     lines.push(`  ${tps}${ttft ? ` · ${ttft}` : ''}${checks}`);
     for (const a of r.answers) {
       const badge = a.pass === true ? '✔' : a.pass === false ? '✖' : '•';
-      const body = full ? a.answer : a.answer.replace(/\s+/g, ' ').slice(0, 90);
-      const ellipsis = !full && a.answer.replace(/\s+/g, ' ').length > 90 ? '…' : '';
+      const cleaned = stripThinking(a.answer) || a.answer;
+      const body = full ? cleaned : cleaned.replace(/\s+/g, ' ').slice(0, 90);
+      const ellipsis = !full && cleaned.replace(/\s+/g, ' ').length > 90 ? '…' : '';
       lines.push(`  ${badge} [${a.name}] ${body}${ellipsis}`);
     }
   }

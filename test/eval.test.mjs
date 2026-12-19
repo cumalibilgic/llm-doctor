@@ -4,7 +4,7 @@ import { writeFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tmpdir } from 'node:os';
 import {
-  DEFAULT_EVAL_PROMPTS, checkExpect, loadEvalPrompts, evaluateModels, formatEvalReport,
+  DEFAULT_EVAL_PROMPTS, stripThinking, checkExpect, loadEvalPrompts, evaluateModels, formatEvalReport,
 } from '../src/eval.mjs';
 
 test('checkExpect validates RegExp, regex strings, substrings, and built-in checks', () => {
@@ -108,4 +108,21 @@ test('evaluateModels compares LM Studio and Ollama models and restores prior loa
   const md = formatEvalReport(report, { format: 'md' });
   assert.match(md, /\| qwen-q4 \| LM Studio \| 8192 \| 5\.4 GB \| - \| 44\.0 tok\/s \| 0\.25 s \| 2\/2 \|/);
   assert.match(md, /\| qwen:q8_0 \| Ollama \| 8192 \| 6\.8 GB \| 85% \| 19\.5 tok\/s \| 0\.60 s \| 2\/2 \|/);
+});
+
+test('stripThinking removes <think> blocks before eval checks and display', () => {
+  const raw = '<think>17 total, all but 9 run away, maybe 8? Wait no, 9 remain.</think>\nThere are 9 sheep left.';
+  assert.equal(stripThinking(raw), 'There are 9 sheep left.');
+  assert.equal(checkExpect(raw, DEFAULT_EVAL_PROMPTS[0].expect), true);
+
+  const jsonRaw = '<think>Need JSON</think>\n{"language":"JavaScript","year":1995}';
+  assert.equal(checkExpect(jsonRaw, DEFAULT_EVAL_PROMPTS[1].expect), true);
+
+  const text = formatEvalReport({
+    ctx: 4096,
+    prompts: ['reasoning'],
+    results: [{ model: 'qwen3.5', runtime: 'LM Studio', vramGB: 6, gpuPercent: 100, tps: 40, ttft: 0.3, passed: 1, totalChecks: 1, answers: [{ name: 'reasoning', answer: raw, pass: true }] }],
+  });
+  assert.doesNotMatch(text, /maybe 8/);
+  assert.match(text, /There are 9 sheep left\./);
 });
