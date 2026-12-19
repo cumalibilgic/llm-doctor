@@ -4,8 +4,8 @@ import { diagnose, otherVramGB } from '../src/rules.mjs';
 import { largestFittingCtx } from '../src/doctor.mjs';
 import { pickBest, parseContexts, tuneBudgetGB } from '../src/tune.mjs';
 import { parseEngine, parseProcess, blockCount, gpuShare, gpuRatio, engineFor } from '../src/engine.mjs';
-import { parseNum } from '../src/util.mjs';
-import { parseGpuSamples, parseVmStat, ram } from '../src/system.mjs';
+import { parseNum, parseCliArgs } from '../src/util.mjs';
+import { parseGpuSamples, parseVmStat, parseProcMeminfo, parseNvidiaGpus, ram } from '../src/system.mjs';
 
 // A machine like the one this was first measured on: RTX 4070 Laptop (8 GB), 16 GB RAM.
 const base = (over = {}) => ({
@@ -306,4 +306,48 @@ test('parseNum reads both decimal styles', () => {
   assert.equal(parseNum('6.95'), 6.95);
   assert.equal(parseNum('6,95'), 6.95);
   assert.equal(parseNum('1,024.5'), 1024.5);
+});
+
+test('Linux: MemAvailable from /proc/meminfo counts reclaimable cache', () => {
+  const meminfo = 'MemTotal:       32768000 kB\nMemFree:         1024000 kB\nMemAvailable:   24576000 kB\n';
+  assert.equal(parseProcMeminfo(meminfo), 24576000 * 1024);
+  assert.equal(parseProcMeminfo('MemFree: 1024 kB\n'), null);
+  assert.equal(parseProcMeminfo(null), null);
+});
+
+test('multi-GPU: picks the NVIDIA GPU with the most VRAM and lists all', () => {
+  const out = 'NVIDIA GeForce GTX 1650, 4096, 512\nNVIDIA GeForce RTX 4090, 24576, 1200\n';
+  const parsed = parseNvidiaGpus(out);
+  assert.equal(parsed.gpus.length, 2);
+  assert.equal(parsed.primary.name, 'NVIDIA GeForce RTX 4090');
+  assert.equal(parsed.primary.vramTotalGB, 24);
+  assert.deepEqual(parseNvidiaGpus(''), { primary: null, gpus: [] });
+});
+
+test('LM Studio parallel slots > 1 warns when overflowing and informs when fitting', () => {
+  const fit = diagnose(base({ models: [lm(4096, 6.95, { parallel: 4 })] })).find((x) => /parallel slots/.test(x.title));
+  assert.equal(fit.level, 'info');
+  assert.match(fit.fix[0], /--parallel 1/);
+  const over = diagnose(base({ models: [lm(8192, 8.5, { parallel: 4, fitCtx: 4096 })] })).find((x) => /parallel slots/.test(x.title));
+  assert.equal(over.level, 'warn');
+  assert.ok(!diagnose(base({ models: [lm(4096, 6.95, { parallel: 1 })] })).some((x) => /parallel slots/.test(x.title)));
+});
+
+test('modelAlsoInRam sums multiple matching engine processes', () => {
+  const procs = [{ name: 'llama-server', gb: 2.5 }, { name: 'llama-server', gb: 2.0 }];
+  const f = diagnose(base({ processes: procs, models: [lm(8192, 7.0, { sizeGB: 6.1 })] }));
+  assert.ok(levels(f).some((l) => l.includes('also takes 4.5 GB of RAM')));
+});
+
+test('CLI arg parser supports --ctx=..., --ctx ..., --version and flags', () => {
+  const a = parseCliArgs(['tune', 'qwen', '--ctx=4096,8192', '--json'], { flags: ['--json', '--version', '-v'], valueFlags: ['--ctx'] });
+  assert.equal(a.cmd, 'tune');
+  assert.deepEqual(a.positional, ['tune', 'qwen']);
+  assert.equal(a.values['--ctx'], '4096,8192');
+  assert.ok(a.flags.has('--json'));
+  assert.equal(a.unknown, null);
+
+  const b = parseCliArgs(['tune', '--ctx', '4096', '--bogus'], { flags: ['--json'], valueFlags: ['--ctx'] });
+  assert.equal(b.values['--ctx'], '4096');
+  assert.equal(b.unknown, '--bogus');
 });

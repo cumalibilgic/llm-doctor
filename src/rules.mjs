@@ -173,17 +173,34 @@ const rules = [
 
   // Measured on LM Studio: llama-server kept 6.1 GB of RAM for a 6.1 GB model that was fully on the GPU.
   function modelAlsoInRam(s) {
-    const engine = s.processes.find((p) => /^(llama-server|ollama_llama_server|ollama)$/i.test(p.name));
+    const engines = s.processes.filter((p) => /^(llama-server|ollama_llama_server|ollama)$/i.test(p.name));
+    const engineGB = engines.reduce((t, p) => t + p.gb, 0);
+    const engineName = [...new Set(engines.map((p) => p.name))].join(', ');
     const onGpu = s.models.filter((m) => (m.runtime === 'ollama' ? m.gpuPercent === 100 : m.share && m.share.onGpu === m.share.total));
     const weights = onGpu.reduce((t, m) => t + (m.sizeGB || 0), 0);
-    if (!engine || !weights || engine.gb < 0.6 * weights) return;
+    if (!engines.length || !weights || engineGB < 0.6 * weights) return;
     const inStudio = onGpu.some((m) => m.runtime === 'lmstudio'), locked = onGpu.some((m) => m.locked);
-    return { level: locked && ramIsLow(s) ? 'warn' : 'info', title: `The model also takes ${gb(engine.gb)} of RAM (${engine.name}), though it runs on the GPU`,
+    return { level: locked && ramIsLow(s) ? 'warn' : 'info', title: `The model also takes ${gb(engineGB)} of RAM (${engineName}), though it runs on the GPU`,
       why: locked
         ? 'The model was loaded with memory locking, so this RAM cannot be given to other programs while it is loaded.'
         : 'The runtime keeps the model file in RAM as well.',
       fix: inStudio ? ['LM Studio: in the model\'s load settings, turn off both "Keep Model in Memory" and "Try mmap()", then load it again.',
         'Measured with a 9B model fully on the GPU: 6.2 GB of RAM before, 1.5 GB after, at the same speed.'] : [] };
+  },
+
+  function parallelSlots(s) {
+    return s.models.filter((m) => m.runtime === 'lmstudio' && m.parallel > 1).map((m) => {
+      const over = !!(s.gpu && m.est && m.est.gpuGB > vramBudgetGB(s, m));
+      return {
+        level: over ? 'warn' : 'info',
+        title: `${m.key} reserves KV cache for ${m.parallel} parallel slots`,
+        why: `Each parallel slot reserves its own context memory up front, multiplying KV cache VRAM by ${m.parallel}.`,
+        fix: [
+          ...(m.ctx ? [`Set parallel slots to 1 if you run one chat at a time: lms load ${m.key} -c ${m.ctx} --parallel 1 --gpu max`] : []),
+          'In the LM Studio app: lower Max Concurrent Predictions (Parallel) to 1 in the model\'s load settings.',
+        ],
+      };
+    });
   },
 
   function bigContext(s) {

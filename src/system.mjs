@@ -1,9 +1,11 @@
 // What the machine has and what is using it: RAM, the GPU, the biggest processes.
 import os from 'node:os';
+import { readFileSync } from 'node:fs';
 import { spawn } from 'node:child_process';
 import { run, toGB, parseNum, median } from './util.mjs';
 
 const isWin = process.platform === 'win32';
+const isLinux = process.platform === 'linux';
 
 /**
  * RAM macOS can hand out at once, from `vm_stat`, in bytes; null when it cannot be read. Pages count
@@ -16,18 +18,57 @@ export function parseVmStat(text) {
   return Number.isFinite(bytes) ? bytes : null;
 }
 
-export function ram() {
-  // On macOS os.freemem() counts only untouched pages, which is close to zero on a healthy Mac.
-  const mac = process.platform === 'darwin' ? parseVmStat(run('vm_stat', [])) : null;
-  return { totalGB: toGB(os.totalmem()), freeGB: toGB(mac ?? os.freemem()) };
+/**
+ * Available RAM on Linux from `/proc/meminfo` (`MemAvailable`, in kB), in bytes; null if absent.
+ * Unlike `os.freemem()`, `MemAvailable` includes reclaimable page cache so healthy caches do not look like low RAM.
+ */
+export function parseProcMeminfo(text) {
+  const kb = Number(text?.match(/^MemAvailable:\s+(\d+)\s+kB/m)?.[1]);
+  return Number.isFinite(kb) && kb > 0 ? kb * 1024 : null;
 }
 
-/** NVIDIA GPU through nvidia-smi; null when there is none (or no driver tools). */
-export function gpu() {
+function linuxAvailableRam() {
+  try {
+    return parseProcMeminfo(readFileSync('/proc/meminfo', 'utf8'));
+  } catch {
+    return null;
+  }
+}
+
+export function ram() {
+  // On macOS and Linux os.freemem() counts only untouched pages, which is close to zero on a healthy machine.
+  const avail = process.platform === 'darwin'
+    ? parseVmStat(run('vm_stat', []))
+    : isLinux ? linuxAvailableRam() : null;
+  return { totalGB: toGB(os.totalmem()), freeGB: toGB(avail ?? os.freemem()) };
+}
+
+/** Parse CSV rows from `nvidia-smi --query-gpu=name,memory.total,memory.used --format=csv,noheader,nounits`. */
+export function parseNvidiaGpus(text) {
+  const gpus = (text || '').trim().split(/\r?\n/).filter(Boolean).map((line) => {
+    const parts = line.split(',').map((s) => s.trim());
+    if (parts.length < 3) return null;
+    const total = parseNum(parts[1]), used = parseNum(parts[2]);
+    if (!parts[0] || !Number.isFinite(total) || !Number.isFinite(used)) return null;
+    return { vendor: 'nvidia', name: parts[0], vramTotalGB: total / 1024, vramUsedGB: used / 1024 };
+  }).filter(Boolean);
+  if (!gpus.length) return { primary: null, gpus: [] };
+  const primary = [...gpus].sort((a, b) => b.vramTotalGB - a.vramTotalGB)[0];
+  return { primary, gpus };
+}
+
+/** NVIDIA GPU(s) through nvidia-smi; null when there is none (or no driver tools). */
+export function nvidiaGpus() {
   const out = run('nvidia-smi', ['--query-gpu=name,memory.total,memory.used', '--format=csv,noheader,nounits']);
-  if (!out) return null;
-  const [name, total, used] = out.trim().split(/\r?\n/)[0].split(',').map((s) => s.trim());
-  return { vendor: 'nvidia', name, vramTotalGB: parseNum(total) / 1024, vramUsedGB: parseNum(used) / 1024 };
+  return parseNvidiaGpus(out);
+}
+
+export function gpu() {
+  return nvidiaGpus().primary;
+}
+
+export function parseOnBattery(text) {
+  return { Offline: true, Online: false }[text?.trim()] ?? null;
 }
 
 /** Windows only: true when the laptop runs on its battery, false when plugged in, null when unknown. */
@@ -35,7 +76,7 @@ export function onBattery() {
   if (!isWin) return null;
   const out = run('powershell', ['-NoProfile', '-Command',
     'Add-Type -AssemblyName System.Windows.Forms; [System.Windows.Forms.SystemInformation]::PowerStatus.PowerLineStatus']);
-  return { Offline: true, Online: false }[out?.trim()] ?? null;
+  return parseOnBattery(out);
 }
 
 /** Lines of "clock, power draw, power limit" to the median of each; null where the driver says [N/A]. */
@@ -59,6 +100,12 @@ export function watchGpu() {
   return () => { p.kill(); return parseGpuSamples(text); };
 }
 
+export function parseSharedGpu(out) {
+  if (!out) return null;
+  const values = out.trim().split(/\r?\n/).filter(Boolean).map(Number).filter(Number.isFinite);
+  return values.length ? { usedGB: toGB(Math.max(...values)) } : null;
+}
+
 /**
  * Windows only: how much GPU memory lives in shared system RAM. When a model does not fit in VRAM,
  * the NVIDIA driver can quietly move part of it there ("sysmem fallback"), which is much slower.
@@ -66,44 +113,77 @@ export function watchGpu() {
 export function sharedGpuMemory() {
   if (!isWin) return null;
   const out = run('powershell', ['-NoProfile', '-Command',
-    "(Get-Counter '\\GPU Adapter Memory(*)\\Shared Usage').CounterSamples | % { $_.CookedValue }"]);
-  if (!out) return null;
-  const values = out.trim().split(/\r?\n/).map(Number).filter(Number.isFinite);
-  return values.length ? { usedGB: toGB(Math.max(...values)) } : null;
+    "(Get-Counter '\\GPU Adapter Memory(*)\\Shared Usage' -EA 0).CounterSamples | % { $_.CookedValue }"]);
+  return parseSharedGpu(out);
 }
 
 /** Windows only: the VRAM one process really holds, or null when it cannot be read. */
 export function processVramGB(pid) {
   if (!isWin || !Number.isInteger(pid)) return null;
   const out = run('powershell', ['-NoProfile', '-Command',
-    `(Get-Counter '\\GPU Process Memory(pid_${pid}_*)\\Dedicated Usage').CounterSamples | % { $_.CookedValue }`]);
+    `(Get-Counter '\\GPU Process Memory(pid_${pid}_*)\\Dedicated Usage' -EA 0).CounterSamples | % { $_.CookedValue }`]);
   const values = (out || '').trim().split(/\r?\n/).filter(Boolean).map(Number).filter(Number.isFinite);
   return values.length ? toGB(values.reduce((a, b) => a + b, 0)) : null;
 }
 
+function sumProcesses(lines, parseLine) {
+  const byName = new Map();
+  for (const line of lines) {
+    const parsed = parseLine(line);
+    if (parsed) byName.set(parsed.name, (byName.get(parsed.name) || 0) + parsed.bytes);
+  }
+  return [...byName].map(([name, bytes]) => ({ name, gb: toGB(bytes) }))
+    .sort((a, b) => b.gb - a.gb);
+}
+
+function parseWinProcessLine(line) {
+  const [name, bytes] = line.split('|');
+  const num = Number(bytes);
+  return name && Number.isFinite(num) ? { name, bytes: num } : null;
+}
+
 /** The programs using the most RAM, with the processes of one program (a browser's tabs) added up. */
 export function topProcesses(n = 5) {
-  const byName = new Map();
   if (isWin) {
     const out = run('powershell', ['-NoProfile', '-Command',
       'Get-Process | % { $_.ProcessName + "|" + $_.WorkingSet64 }']);
-    for (const line of (out || '').split(/\r?\n/)) {
-      const [name, bytes] = line.split('|');
-      if (name && bytes) byName.set(name, (byName.get(name) || 0) + Number(bytes));
-    }
-  } else {
-    const out = run('ps', ['-axo', 'rss=,comm=']);
-    for (const line of (out || '').split('\n')) {
-      const m = line.trim().match(/^(\d+)\s+(.+)$/);
-      if (!m) continue;
-      const name = m[2].split('/').pop();
-      byName.set(name, (byName.get(name) || 0) + Number(m[1]) * 1024);
-    }
+    return sumProcesses((out || '').split(/\r?\n/), parseWinProcessLine).slice(0, n);
   }
-  return [...byName].map(([name, bytes]) => ({ name, gb: toGB(bytes) }))
-    .sort((a, b) => b.gb - a.gb).slice(0, n);
+  const out = run('ps', ['-axo', 'rss=,comm=']);
+  return sumProcesses((out || '').split('\n'), (line) => {
+    const m = line.trim().match(/^(\d+)\s+(.+)$/);
+    return m ? { name: m[2].split('/').pop(), bytes: Number(m[1]) * 1024 } : null;
+  }).slice(0, n);
+}
+
+/** Collect battery, shared GPU usage and top processes in a single PowerShell invocation. */
+function winSnapshotMetrics() {
+  const out = run('powershell', ['-NoProfile', '-Command', `
+    try { Add-Type -AssemblyName System.Windows.Forms; 'BAT|' + [System.Windows.Forms.SystemInformation]::PowerStatus.PowerLineStatus } catch {}
+    (Get-Counter '\\GPU Adapter Memory(*)\\Shared Usage' -EA 0).CounterSamples | % { 'SHR|' + $_.CookedValue }
+    Get-Process | % { 'PRC|' + $_.ProcessName + '|' + $_.WorkingSet64 }
+  `]);
+  if (!out) return { onBattery: null, sharedGpu: null, processes: [] };
+  const batLine = out.split(/\r?\n/).find((l) => l.startsWith('BAT|'))?.slice(4);
+  const sharedLines = out.split(/\r?\n/).filter((l) => l.startsWith('SHR|')).map((l) => l.slice(4)).join('\n');
+  const procLines = out.split(/\r?\n/).filter((l) => l.startsWith('PRC|')).map((l) => l.slice(4));
+  return {
+    onBattery: parseOnBattery(batLine),
+    sharedGpu: parseSharedGpu(sharedLines),
+    processes: sumProcesses(procLines, parseWinProcessLine).slice(0, 5),
+  };
 }
 
 export function snapshotSystem() {
-  return { platform: process.platform, ram: ram(), gpu: gpu(), sharedGpu: sharedGpuMemory(), onBattery: onBattery(), processes: topProcesses() };
+  const { primary, gpus } = nvidiaGpus();
+  const extra = isWin ? winSnapshotMetrics() : { onBattery: null, sharedGpu: null, processes: topProcesses() };
+  return {
+    platform: process.platform,
+    ram: ram(),
+    gpu: primary,
+    ...(gpus.length > 1 ? { gpus } : {}),
+    sharedGpu: extra.sharedGpu,
+    onBattery: extra.onBattery,
+    processes: extra.processes,
+  };
 }

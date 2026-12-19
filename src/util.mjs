@@ -51,3 +51,37 @@ export const median = (xs) => {
   const m = s.length >> 1;
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
 };
+
+/**
+ * Parse CLI flags and positional args. Supports both `--flag val` and `--flag=val`.
+ * Returns `{ cmd, positional, flags, values, unknown }`.
+ */
+export function parseCliArgs(argv, { flags = [], valueFlags = [] } = {}) {
+  const flagSet = new Set(flags);
+  const valueSet = new Set(valueFlags);
+  const parsedFlags = new Set();
+  const values = {};
+  const positional = [];
+  let unknown = null;
+
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a.startsWith('--')) {
+      const eq = a.indexOf('=');
+      const name = eq >= 0 ? a.slice(0, eq) : a;
+      if (valueSet.has(name)) {
+        values[name] = eq >= 0 ? a.slice(eq + 1) : argv[++i];
+      } else if (flagSet.has(name) && eq < 0) {
+        parsedFlags.add(name);
+      } else {
+        unknown = unknown || a;
+      }
+    } else if (a.startsWith('-') && a.length > 1) {
+      if (flagSet.has(a)) parsedFlags.add(a);
+      else unknown = unknown || a;
+    } else {
+      positional.push(a);
+    }
+  }
+  return { cmd: positional[0] || 'doctor', positional, flags: parsedFlags, values, unknown };
+}

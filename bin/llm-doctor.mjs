@@ -1,7 +1,11 @@
 #!/usr/bin/env node
+import { createRequire } from 'node:module';
 import { doctor } from '../src/doctor.mjs';
 import { bench, tune, parseContexts } from '../src/tune.mjs';
-import { gb } from '../src/util.mjs';
+import { gb, parseCliArgs } from '../src/util.mjs';
+
+const require = createRequire(import.meta.url);
+const { version } = require('../package.json');
 
 const color = process.stdout.isTTY && !process.env.NO_COLOR;
 const c = (code) => (s) => (color ? `\x1b[${code}m${s}\x1b[0m` : s);
@@ -17,15 +21,17 @@ Usage:
   llm-doctor tune [model] --ctx 4096,8192   try only these context lengths
 
 Options:
-  --json   machine-readable output
-  --help   this text`;
+  --json     machine-readable output
+  --version  show version
+  --help     this text`;
 
-const args = process.argv.slice(2);
-const json = args.includes('--json');
-const ctxArg = args.indexOf('--ctx');
-const unknown = args.find((a) => a.startsWith('-') && !['--json', '--help', '-h', '--ctx'].includes(a));
-const positional = args.filter((a, i) => !a.startsWith('--') && (ctxArg < 0 || i !== ctxArg + 1));
-const [cmd = 'doctor', model] = positional;
+const parsed = parseCliArgs(process.argv.slice(2), {
+  flags: ['--json', '--help', '-h', '--version', '-v'],
+  valueFlags: ['--ctx'],
+});
+const json = parsed.flags.has('--json');
+const { cmd, positional, values, unknown } = parsed;
+const model = positional[1];
 const log = json ? () => {} : (s) => console.log(dim(s));
 
 function printSystem(s) {
@@ -33,6 +39,9 @@ function printSystem(s) {
   console.log(bold('Machine'));
   console.log(`  RAM  ${gb(s.ram.totalGB - s.ram.freeGB)} of ${gb(s.ram.totalGB)} in use`);
   console.log(`  GPU  ${g}`);
+  for (const extra of (s.gpus || []).filter((x) => x !== s.gpu && x.name !== s.gpu?.name)) {
+    console.log(`       ${extra.name}, ${gb(extra.vramUsedGB)} of ${gb(extra.vramTotalGB)} VRAM in use`);
+  }
   const rt = [s.runtimes.lmstudio.cli && `LM Studio${s.runtimes.lmstudio.server ? '' : ' (server off)'}`,
     s.runtimes.ollama.server && 'Ollama'].filter(Boolean);
   console.log(`  Runtimes  ${rt.join(', ') || 'none found'}`);
@@ -57,7 +66,9 @@ function printFindings(findings, modelCount) {
 }
 
 try {
-  if (args.includes('--help') || args.includes('-h') || cmd === 'help') {
+  if (parsed.flags.has('--version') || parsed.flags.has('-v')) {
+    console.log(version);
+  } else if (parsed.flags.has('--help') || parsed.flags.has('-h') || cmd === 'help') {
     console.log(HELP);
   } else if (unknown) {
     console.error(`Unknown option "${unknown}".\n\n${HELP}`);
@@ -80,7 +91,8 @@ try {
       if (parts.length) console.log(dim(`  GPU while measuring: ${parts.join(', ')}${r.onBattery ? ' (on battery)' : ''}`));
     }
   } else if (cmd === 'tune') {
-    const res = await tune({ model, contexts: ctxArg >= 0 ? parseContexts(args[ctxArg + 1]) : undefined, log });
+    const hasCtx = Object.hasOwn(values, '--ctx');
+    const res = await tune({ model, contexts: hasCtx ? parseContexts(values['--ctx']) : undefined, log });
     if (json) console.log(JSON.stringify(res, null, 2));
     else {
       console.log(`\n${bold('Results for')} ${res.key} ${dim(`(measured with a ~${res.depth}-token prompt)`)}`);

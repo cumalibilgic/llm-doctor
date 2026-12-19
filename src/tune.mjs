@@ -137,6 +137,16 @@ export async function tune({ model, contexts, log = () => {} } = {}) {
 const promptFor = (ctx) => ({ makePrompt: (i) => longPrompt(Math.min(TUNE_DEPTH, ctx - 600), `${ctx}-${i}-${Date.now()}`) });
 const speedLine = (r) => `  ${r.tps.toFixed(1)} tokens/s, first token after ${r.ttft.toFixed(2)} s`;
 
+function watchInterrupt(log) {
+  let aborted = false;
+  const onSigint = () => {
+    aborted = true;
+    log('\nInterrupted: restoring previously loaded models (press Ctrl+C again to quit immediately)...');
+  };
+  process.once('SIGINT', onSigint);
+  return { isAborted: () => aborted, dispose: () => process.off('SIGINT', onSigint) };
+}
+
 /**
  * Ollama gives no estimate, but says how much of a loaded model is on the GPU. Once part of it has
  * to move to the CPU, a longer context only moves more, so the ladder stops there.
@@ -144,10 +154,12 @@ const speedLine = (r) => `  ${r.tps.toFixed(1)} tokens/s, first token after ${r.
 async function tuneOllama({ key, contexts, before, log }) {
   const ladder = ladderFor(key, contexts, await ollama.maxCtx(key));
   const results = [];
+  const sig = watchInterrupt(log);
   let split = false;
   try {
     for (const m of before) await ollama.unload(m.id);
     for (const ctx of ladder) {
+      if (sig.isAborted()) break;
       if (split && !contexts) {
         results.push({ ctx, tight: true, skipped: true });
         continue;
@@ -167,6 +179,7 @@ async function tuneOllama({ key, contexts, before, log }) {
       }
     }
   } finally {
+    sig.dispose();
     await ollama.unload(key);
     for (const m of before) {
       try {
@@ -182,8 +195,9 @@ async function tuneLmstudio({ key, contexts, before: loaded, info, log }) {
   if (!(await lmstudio.serverUp())) throw new Error(SERVER_OFF);
   const running = engines();
   const before = loaded.map((m) => ({ ...m, share: engineFor(running, m)?.share }));
-  const ladder = ladderFor(key, contexts, info.maxCtx);
+  const ladder = ladderFor(key, contexts, info?.maxCtx);
   const results = [];
+  const sig = watchInterrupt(log);
   try {
     for (const m of before) lmstudio.unload(m.id);
     const budget = tuneBudgetGB(readGpu()); // with no LLM loaded, the VRAM in use belongs to others
@@ -198,6 +212,7 @@ async function tuneLmstudio({ key, contexts, before: loaded, info, log }) {
       plan.push({ ctx, estGB: est?.gpuGB, tight: !!est && est.gpuGB > budget });
     }
     for (const p of plan) {
+      if (sig.isAborted()) break;
       log(`Loading ${key} with ${p.ctx} tokens of context${p.tight ? ' (a tight fit)' : ''}...`);
       try {
         lmstudio.load(key, { ctx: p.ctx, id: 'llm-doctor-tune' });
@@ -212,6 +227,7 @@ async function tuneLmstudio({ key, contexts, before: loaded, info, log }) {
       }
     }
   } finally {
+    sig.dispose();
     for (const m of before) {
       // The same GPU share as before; when it could not be read, LM Studio chooses.
       try { lmstudio.load(m.key, { ctx: m.ctx, id: m.id, parallel: m.parallel, gpu: gpuRatio(m.share) }); } catch { log(`Could not load ${m.key} again.`); }
