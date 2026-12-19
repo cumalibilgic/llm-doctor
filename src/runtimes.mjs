@@ -19,14 +19,16 @@ export function longPrompt(tokens, salt = Date.now()) {
 
 export const lmstudio = {
   name: 'LM Studio',
-  base: process.env.LMSTUDIO_URL || 'http://localhost:1234',
+  base: process.env.LMSTUDIO_URL || 'http://127.0.0.1:1234',
 
   hasCli() {
     return run('lms', ['version'], { timeout: 15_000 }) != null;
   },
 
   async serverUp() {
-    return (await getJSON(`${this.base}/api/v0/models`)) != null;
+    if ((await getJSON(`${this.base}/api/v0/models`, { timeout: 5000 })) != null) return true;
+    await new Promise((r) => setTimeout(r, 200));
+    return (await getJSON(`${this.base}/api/v0/models`, { timeout: 5000 })) != null;
   },
 
   /** Loaded models with their load settings, from `lms ps --json`. */

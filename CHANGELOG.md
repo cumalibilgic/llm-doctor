@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.3.0
+
+### Added
+- `llm-doctor eval <a> <b>` to compare models or quantizations side-by-side on speed, VRAM/GPU share, and answer quality, including `--prompts`, `--max-tokens`, `--full`, `--card=md|svg`, and `<think>` block stripping (`src/eval.mjs`).
+- `llm-doctor fix --bench` with automated before/after speedup measurement and Markdown/SVG comparison cards (`src/card.mjs`, `bin/llm-doctor.mjs`).
+- `llm-doctor watch [--interval <sec>]` for live monitoring of RAM, VRAM, shared-memory spill, GPU clock/power/temp, and loaded models (`src/watch.mjs`).
+- Dark-mode SVG share cards (`--card=svg`, `--out <file>`) for `bench`, `eval`, and `fix --bench`.
+- Multi-model VRAM conflict advice listing idle loaded models to unload (`src/rules.mjs`).
+
+### Fixed
+- Scan up to 16 MB of GGUF headers in `layersInFile()` when large tokenizer metadata precedes `.block_count` (`src/engine.mjs`).
+- Default LM Studio URL to `127.0.0.1:1234` and retry `serverUp()` once so `fix --bench` does not report `(server off)` immediately after `lms load` (`src/runtimes.mjs`).
+
 ## 0.2.0
 
 ### Added

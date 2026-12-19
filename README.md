@@ -71,10 +71,13 @@ Tools like [whichllm](https://github.com/Andyyyy64/whichllm), [llmfit](https://g
 
 Add `--json` to any command for machine-readable output. `llm-doctor` exits with 1 when it finds a problem.
 
-### Shareable benchmark & eval cards
+### Shareable benchmark & before/after cards
 
-Run `llm-doctor bench --card=svg` (or `llm-doctor eval modelA modelB --card=svg`) to generate a dark-mode SVG card ready for GitHub, Reddit, or X:
+Run `llm-doctor bench --card=svg`, `llm-doctor eval modelA modelB --card=svg`, or `llm-doctor fix --bench --card=svg` to generate dark-mode SVG cards ready for GitHub, Reddit, or X:
 
+<p align="center">
+  <img src="docs/before-after-card.svg" width="700" alt="Real measured llm-doctor fix --bench --card=svg card showing 15.6 tok/s to 38.5 tok/s (2.47x speedup) on RTX 4070 Laptop GPU">
+</p>
 <p align="center">
   <img src="docs/bench-card.svg" width="700" alt="Sample llm-doctor bench SVG card on RTX 4070 Laptop GPU showing decode, prefill, TTFT, clock, power, and temperature">
 </p>
