@@ -201,6 +201,41 @@ test('no runtime, no model, no GPU', () => {
   assert.ok(levels(f).some((l) => l.includes('runs on the CPU')));
 });
 
+test('without an NVIDIA GPU, a model on another GPU is not said to run on the CPU', () => {
+  // Measured on an AMD RX 6550M (4 GB) with Ollama: 54 tokens/s, 31 with 14 of 29 layers on the GPU, 20 on the CPU.
+  const on = (m) => diagnose(base({ gpu: null, models: [m] }));
+  const ol = (gpuPercent) => ({ runtime: 'ollama', key: 'llama3.2:3b', ctx: 4096, sizeGB: 2, vramGB: 0.02 * gpuPercent, gpuPercent });
+  const onCpu = (f) => levels(f).some((l) => l.includes('found: the model runs on the CPU'));
+
+  for (const m of [ol(100), lm(8192, 7)]) {
+    const f = on(m);
+    assert.ok(!onCpu(f));
+    assert.deepEqual(f.map((x) => x.level), ['info']);
+    assert.match(f[0].title, /could not check whether the model fits/);
+  }
+
+  const half = on(ol(67));
+  assert.ok(!onCpu(half));
+  assert.equal(half[0].level, 'error');
+  assert.match(half[0].title, /33% of the model runs on the CPU/);
+  assert.ok(half[0].fix.some((x) => x.includes('num_gpu')) && !half[0].fix.some((x) => x.includes('There is room')));
+
+  const split = on(lm(8192, 7, { share: { onGpu: 17, total: 33, percent: 52 } }));
+  assert.ok(!onCpu(split));
+  assert.equal(split[0].level, 'error');
+  assert.match(split[0].fix[0], /-c 8192 --gpu max/);
+  assert.ok(!split[0].fix.some((x) => x.includes('does not seem to fit')), 'the VRAM is unknown');
+
+  for (const m of [ol(0), lm(8192, 7, { share: { onGpu: 0, total: 33, percent: 0 } })]) {
+    assert.ok(onCpu(on(m)));
+    assert.equal(on(m)[0].level, 'warn', 'the summary must not say that nothing is slow');
+  }
+
+  const unknown = on(lm(8192, 7, { share: null }));
+  assert.ok(!onCpu(unknown));
+  assert.ok(levels(unknown).some((l) => l.includes('could not see how it was loaded')));
+});
+
 test('largestFittingCtx walks the ladder and stops at the first overflow', () => {
   const est = (ctx) => ({ gpuGB: 6.5 + ctx / 16384 });
   assert.equal(largestFittingCtx(est, 262144, 7.46), 8192);

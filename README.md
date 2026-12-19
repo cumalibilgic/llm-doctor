@@ -14,7 +14,7 @@
 </p>
 <p align="center"><sub>Speeds measured on an RTX 4070 laptop (8 GB). Made with <a href="https://github.com/cumalibilgic/cinematic-3d-video">cinematic-3d-video</a>.</sub></p>
 
-> **Early version.** So far it has been tried with real models on one Windows laptop with an NVIDIA GPU.
+> **Early version.** So far it has been tried with real models on three Windows laptops, two with NVIDIA GPUs and one with AMD.
 > If it gets your machine wrong, please [tell me what it said](https://github.com/cumalibilgic/llm-doctor/issues/new?template=report.yml).
 
 ```
@@ -61,7 +61,7 @@ Add `--json` to any command for machine-readable output. `llm-doctor` exits with
 
 - LM Studio models with only part of their layers on the GPU, read from the running engine
 - A model that does not fit in VRAM at its context length, or only just, and a context that would
-- Ollama models split between the GPU and the CPU
+- Ollama models split between the GPU and the CPU, on any GPU
 - Windows "sysmem fallback": GPU memory spilling into shared system RAM
 - A laptop running on battery, where the GPU gets less power (Windows)
 - Other programs holding VRAM
@@ -98,8 +98,10 @@ LM Studio: the `lms` command must be on your PATH (run `lms bootstrap` once if i
 This is v0.1. Be aware:
 
 - Developed and tested on one machine: Windows 11, NVIDIA RTX 4070 Laptop, with LM Studio (a 9B model) and Ollama
-  0.40 (a 3B model). A second one, an RTX 4050 laptop with Ollama, was
-  [reported by a user](https://github.com/cumalibilgic/llm-doctor/issues/1). macOS, Linux memory details, AMD, Intel and Apple GPUs are not checked yet.
+  0.40 (a 3B model). Users reported on an [RTX 4050 laptop](https://github.com/cumalibilgic/llm-doctor/issues/1) and an
+  [AMD RX 6550M](https://github.com/cumalibilgic/llm-doctor/issues/2), both with Ollama.
+- On AMD, Intel and Apple GPUs it sees how much of the model is on the GPU, but not how much memory the GPU has,
+  so it cannot tell whether a model fits. macOS and Linux memory details are not checked yet.
 - `tune` works with LM Studio only.
 - `bench` uses a short prompt. With long texts a model is slower, most of all when part of it runs on the CPU.
 - Fit checks use LM Studio's own memory estimate, which tends to be cautious. A "tight fit" can run at

@@ -19,6 +19,9 @@ export function otherVramGB(snap) {
   return Math.max(0, snap.gpu.vramUsedGB - models);
 }
 
+/** Known to have nothing on the GPU. A model whose share could not be read is not counted. */
+const isOnCpu = (m) => (m.runtime === 'ollama' ? m.gpuPercent === 0 : m.share?.onGpu === 0);
+
 export const isSplit = (m) => !!m?.share && m.share.onGpu < m.share.total;
 
 /**
@@ -51,10 +54,10 @@ const rules = [
   },
 
   // What was really loaded comes first: a split model is slow even when all of it would fit.
+  // Without an NVIDIA GPU the VRAM is unknown, but the split is not; noGpu covers models only on the CPU.
   function lmstudioSplit(s) {
-    if (!s.gpu) return;
-    return s.models.filter((m) => m.runtime === 'lmstudio' && isSplit(m)).map((m) => {
-      const fits = m.est && m.est.gpuGB <= vramBudgetGB(s, m);
+    return s.models.filter((m) => m.runtime === 'lmstudio' && isSplit(m) && (s.gpu || !isOnCpu(m))).map((m) => {
+      const fits = !s.gpu || (m.est && m.est.gpuGB <= vramBudgetGB(s, m));
       const ctx = fits ? m.ctx : m.fitCtx;
       return {
         level: 'error',
@@ -63,7 +66,8 @@ const rules = [
           'a 9B model dropped from 42 tokens/s to 22 with about 80% on the GPU, and to 13 with half.',
         fix: ctx
           ? [`Put all of it on the GPU: lms load ${m.key} -c ${ctx} --gpu max`,
-            'In the LM Studio app: set GPU Offload to the maximum in the model\'s load settings.']
+            'In the LM Studio app: set GPU Offload to the maximum in the model\'s load settings.',
+            ...(s.gpu ? [] : ['If it does not fit: use a shorter context, a smaller quantization or a smaller model.'])]
           : ['All of it does not seem to fit in VRAM: pick a smaller quantization or a smaller model.', 'To be sure, measure it: llm-doctor tune'],
       };
     });
@@ -102,9 +106,9 @@ const rules = [
   },
 
   function ollamaOnCpu(s) {
-    return s.models.filter((m) => m.runtime === 'ollama' && m.gpuPercent < 100 && s.gpu).map((m) => {
+    return s.models.filter((m) => m.runtime === 'ollama' && m.gpuPercent < 100 && (s.gpu || !isOnCpu(m))).map((m) => {
       // ps reports the VRAM this model holds now, so what is free plus that is what it could have.
-      const room = s.gpu.vramTotalGB * VRAM_USABLE - s.gpu.vramUsedGB + m.vramGB;
+      const room = s.gpu ? s.gpu.vramTotalGB * VRAM_USABLE - s.gpu.vramUsedGB + m.vramGB : null;
       const all = m.gpuPercent === 0;
       const smaller = [
         ...(m.ctx > 4096 ? ['Lower the context, e.g. /set parameter num_ctx 4096 in "ollama run", or OLLAMA_CONTEXT_LENGTH=4096.'] : []),
@@ -115,7 +119,9 @@ const rules = [
         title: all ? `${m.key} runs entirely on the CPU` : `${m.key}: ${100 - m.gpuPercent}% of the model runs on the CPU`,
         why: (all ? 'None of it is in VRAM. ' : `Only ${gb(m.vramGB)} of ${gb(m.sizeGB)} is in VRAM, and every token has to wait for the CPU part. `) +
           'On an RTX 4070 laptop, a 3B model dropped from 92 tokens/s to 31 with half on the GPU, and to 17 on the CPU alone.',
-        fix: m.sizeGB <= room
+        fix: room === null
+          ? ['Look for a num_gpu setting in your app or Modelfile and remove it.', ...smaller]
+          : m.sizeGB <= room
           ? [`There is room for all of it now (about ${gb(room)}). Load it again: ollama stop ${m.key}, then use it as usual.`,
             'If it happens again, look for a num_gpu setting in your app or Modelfile and remove it.']
           : smaller,
@@ -185,9 +191,23 @@ const rules = [
 
   function noGpu(s) {
     if (s.gpu || !s.models.length) return;
-    return { level: 'info', title: 'No NVIDIA GPU found: the model runs on the CPU',
-      why: 'On the CPU, speed is limited by RAM bandwidth, so model size matters most. (AMD, Intel and Apple GPUs are not checked yet.)',
-      fix: ['Prefer models up to about 8B at Q4_K_M, or mixture-of-experts models with few active parameters.'] };
+    const out = [];
+    if (s.models.some(isOnCpu)) {
+      out.push({ level: 'warn', title: 'No NVIDIA GPU found: the model runs on the CPU',
+        why: 'On the CPU, speed is limited by RAM bandwidth, so model size matters most. (AMD, Intel and Apple GPUs are not checked yet.)',
+        fix: ['Prefer models up to about 8B at Q4_K_M, or mixture-of-experts models with few active parameters.',
+          'If this machine has another GPU, check the GPU settings of LM Studio or Ollama: it is not being used.'] });
+    }
+    if (s.models.some((m) => !isOnCpu(m))) {
+      out.push({ level: 'info', title: 'No NVIDIA GPU found: could not check whether the model fits in VRAM',
+        why: 'The memory of AMD, Intel and Apple GPUs is not checked yet.' });
+    }
+    for (const m of s.models.filter((x) => x.runtime === 'lmstudio' && !x.share)) {
+      out.push({ level: 'info', title: `${m.key}: llm-doctor could not see how it was loaded`,
+        why: 'If part of it runs on the CPU, it is much slower than it could be.',
+        fix: ['Check that GPU Offload is at the maximum in the model\'s load settings in LM Studio.'] });
+    }
+    return out;
   },
 ];
 
