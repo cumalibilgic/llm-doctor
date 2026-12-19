@@ -78,6 +78,15 @@ test('engineFor matches by file, and gives up when it cannot tell two apart', ()
   assert.equal(engineFor([a, { ...a }], { path: 'p/x.gguf', ctx: 4096 }), null);
 });
 
+test('OLLAMA_HOST in all the forms Ollama accepts', async () => {
+  const { ollamaUrl } = await import('../src/runtimes.mjs');
+  for (const [host, url] of [
+    [undefined, 'http://127.0.0.1:11434'], ['0.0.0.0', 'http://127.0.0.1:11434'], ['0.0.0.0:11500', 'http://127.0.0.1:11500'],
+    [':11500', 'http://127.0.0.1:11500'], ['localhost', 'http://localhost:11434'], ['http://localhost:11434/', 'http://localhost:11434'],
+    ['https://example.com', 'https://example.com:443'], ['https://example.com/ollama', 'https://example.com:443/ollama'], ['[::1]:11434', 'http://[::1]:11434'],
+  ]) assert.equal(ollamaUrl(host), url, String(host));
+});
+
 test('--ctx values are checked', () => {
   assert.deepEqual(parseContexts('4096, 8192,4096'), [4096, 8192]);
   for (const bad of ['abc', '', undefined, '4096,', '12', '-5', '4096.5']) assert.throws(() => parseContexts(bad), /--ctx needs/);
@@ -98,6 +107,33 @@ test('Ollama split across CPU and GPU', () => {
   const f = diagnose(base({ runtimes: { lmstudio: { cli: false }, ollama: { server: true } }, models: [m] }));
   assert.equal(f[0].level, 'error');
   assert.match(f[0].title, /33% of the model runs on the CPU/);
+});
+
+test('Ollama: the advice depends on whether the model would fit', () => {
+  const on = (m, vramUsedGB) => diagnose(base({ gpu: { ...base().gpu, vramUsedGB }, models: [{ runtime: 'ollama', key: 'llama3.2:3b', ctx: 8192, ...m }] }))[0];
+  const room = on({ sizeGB: 3.3, vramGB: 1.63, gpuPercent: 49 }, 2.26);
+  assert.match(room.fix[0], /There is room.*ollama stop llama3\.2:3b/);
+  const cpu = on({ sizeGB: 2.92, vramGB: 0, gpuPercent: 0 }, 0.53);
+  assert.match(cpu.title, /entirely on the CPU/);
+  const big = on({ sizeGB: 14, vramGB: 6.5, gpuPercent: 46 }, 7.2);
+  assert.match(big.fix[0], /Lower the context/);
+  assert.ok(!on({ sizeGB: 14, vramGB: 6.5, gpuPercent: 46, ctx: 4096 }, 7.2).fix.some((x) => x.includes('num_ctx')));
+});
+
+test('Ollama bench keeps the load settings and the time in memory', async () => {
+  const { ollama, keepAlive, sameLoad } = await import('../src/runtimes.mjs');
+  const now = Date.parse('2026-01-01T00:00:00Z');
+  assert.equal(keepAlive('2026-01-01T00:20:00Z', now), 1200);
+  assert.equal(keepAlive('2026-01-01T00:00:05Z', now), 300);
+  assert.equal(keepAlive('2318-01-01T00:00:00Z', now), -1);
+  assert.equal(keepAlive(undefined, now), undefined);
+  const m = { id: 'x', ctx: 8192, gpuPercent: 49 };
+  assert.ok(sameLoad(m, { ...m }) && !sameLoad(m, { ...m, gpuPercent: 100 }) && !sameLoad(m, undefined));
+  const real = globalThis.fetch;
+  let sent;
+  globalThis.fetch = async (url, o) => { sent = JSON.parse(o.body); return { ok: true, json: async () => ({ eval_count: 10, eval_duration: 1e9 }) }; };
+  try { assert.equal((await ollama.bench(m, 64)).tps, 10); } finally { globalThis.fetch = real; }
+  assert.equal(sent.options.num_ctx, 8192);
 });
 
 test('shared memory spill on Windows', () => {

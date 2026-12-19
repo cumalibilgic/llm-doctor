@@ -43,7 +43,8 @@ const rules = [
     if (s.models.length || !(s.runtimes.lmstudio.cli || s.runtimes.ollama.server)) return;
     return { level: 'info', title: 'No model is loaded',
       why: 'The settings that make a model slow only show once it is loaded.',
-      fix: ['Load the model you use, then run llm-doctor again.', 'Or run "llm-doctor tune" to find the fastest settings for it.'] };
+      fix: ['Load the model you use, then run llm-doctor again.',
+        ...(s.runtimes.lmstudio.cli ? ['Or run "llm-doctor tune" to find the fastest settings for a model in LM Studio.'] : [])] };
   },
 
   // What was really loaded comes first: a split model is slow even when all of it would fit.
@@ -98,13 +99,25 @@ const rules = [
   },
 
   function ollamaOnCpu(s) {
-    return s.models.filter((m) => m.runtime === 'ollama' && m.gpuPercent < 100 && s.gpu).map((m) => ({
-      level: m.gpuPercent < 90 ? 'error' : 'warn',
-      title: `${m.key}: ${100 - m.gpuPercent}% of the model runs on the CPU`,
-      why: `Only ${gb(m.vramGB)} of ${gb(m.sizeGB)} is in VRAM. Each token has to wait for the CPU part, so a split model is often several times slower.`,
-      fix: [`Lower the context, e.g. /set parameter num_ctx 4096 in "ollama run", or OLLAMA_CONTEXT_LENGTH=4096.`,
-        'Or use a smaller quantization tag of the same model.'],
-    }));
+    return s.models.filter((m) => m.runtime === 'ollama' && m.gpuPercent < 100 && s.gpu).map((m) => {
+      // ps reports the VRAM this model holds now, so what is free plus that is what it could have.
+      const room = s.gpu.vramTotalGB * VRAM_USABLE - s.gpu.vramUsedGB + m.vramGB;
+      const all = m.gpuPercent === 0;
+      const smaller = [
+        ...(m.ctx > 4096 ? ['Lower the context, e.g. /set parameter num_ctx 4096 in "ollama run", or OLLAMA_CONTEXT_LENGTH=4096.'] : []),
+        'Use a smaller quantization tag of the same model, or a smaller model.',
+      ];
+      return {
+        level: m.gpuPercent < 90 ? 'error' : 'warn',
+        title: all ? `${m.key} runs entirely on the CPU` : `${m.key}: ${100 - m.gpuPercent}% of the model runs on the CPU`,
+        why: (all ? 'None of it is in VRAM. ' : `Only ${gb(m.vramGB)} of ${gb(m.sizeGB)} is in VRAM, and every token has to wait for the CPU part. `) +
+          'On an RTX 4070 laptop, a 3B model dropped from 92 tokens/s to 31 with half on the GPU, and to 17 on the CPU alone.',
+        fix: m.sizeGB <= room
+          ? [`There is room for all of it now (about ${gb(room)}). Load it again: ollama stop ${m.key}, then use it as usual.`,
+            'If it happens again, look for a num_gpu setting in your app or Modelfile and remove it.']
+          : smaller,
+      };
+    });
   },
 
   function sharedMemorySpill(s) {

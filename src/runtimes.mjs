@@ -2,7 +2,7 @@
 // and how fast does it generate.
 import { run, runOrThrow, getJSON, parseNum } from './util.mjs';
 
-const BENCH_PROMPT = 'Explain how a hash map works, step by step, with a short JavaScript example.';
+export const BENCH_PROMPT = 'Explain how a hash map works, step by step, with a short JavaScript example.';
 
 /**
  * A prompt of roughly `tokens` tokens (about 21 per line), for measuring with a context that is
@@ -94,9 +94,32 @@ export const lmstudio = {
 
 // ---------- Ollama ----------
 
+/**
+ * The address to reach Ollama at, from OLLAMA_HOST. It follows Ollama's own rules: the port is 11434
+ * unless a scheme is given, and a server listening on every address (0.0.0.0) is reached locally.
+ */
+export function ollamaUrl(host) {
+  const m = (host || '').trim().match(/^(?:(https?):\/\/)?(\[[^\]]*\]|[^:/]*)(?::(\d+))?(\/.*)?$/i);
+  if (!m) return 'http://127.0.0.1:11434';
+  const scheme = (m[1] || 'http').toLowerCase();
+  const name = ['', '0.0.0.0', '[::]'].includes(m[2]) ? '127.0.0.1' : m[2];
+  const port = m[3] || (!m[1] ? 11434 : scheme === 'https' ? 443 : 80);
+  return `${scheme}://${name}:${port}${(m[4] || '').replace(/\/+$/, '')}`;
+}
+
+/** What is left of a model's time in memory, so that measuring does not shorten it. Below 0: forever. */
+export function keepAlive(expiresAt, now = Date.now()) {
+  const left = Math.ceil((Date.parse(expiresAt) - now) / 1000);
+  if (!Number.isFinite(left)) return undefined;
+  return left > 10 * 365 * 86400 ? -1 : Math.max(300, left);
+}
+
+/** Whether Ollama still has the model loaded the way it was. */
+export const sameLoad = (a, b) => !!b && a.ctx === b.ctx && a.gpuPercent === b.gpuPercent;
+
 export const ollama = {
   name: 'Ollama',
-  base: process.env.OLLAMA_HOST ? `http://${process.env.OLLAMA_HOST.replace(/^https?:\/\//, '')}` : 'http://localhost:11434',
+  base: ollamaUrl(process.env.OLLAMA_HOST),
 
   async serverUp() {
     return (await getJSON(`${this.base}/api/version`)) != null;
@@ -114,13 +137,20 @@ export const ollama = {
       vramGB: m.size_vram / 2 ** 30,
       gpuPercent: m.size ? Math.round((100 * m.size_vram) / m.size) : 0,
       ctx: m.context_length,
+      expiresAt: m.expires_at,
     }));
   },
 
-  async bench(id, maxTokens = 256, prompt = BENCH_PROMPT) {
+  /**
+   * `model` is an entry from loaded(). Its context length goes with the request: without it, Ollama
+   * loads the model again with default settings, and the speed measured is not the user's.
+   */
+  async bench(model, maxTokens = 256, prompt = BENCH_PROMPT) {
+    const id = model.id;
     const res = await getJSON(`${this.base}/api/generate`, {
       method: 'POST', timeout: 600_000,
-      body: { model: id, prompt, stream: false, options: { num_predict: maxTokens, temperature: 0 } },
+      body: { model: id, prompt, stream: false, keep_alive: keepAlive(model.expiresAt),
+        options: { num_predict: maxTokens, temperature: 0, ...(model.ctx && { num_ctx: model.ctx }) } },
     });
     if (!res?.eval_count) throw new Error(`Ollama did not answer the benchmark request for "${id}".`);
     return {

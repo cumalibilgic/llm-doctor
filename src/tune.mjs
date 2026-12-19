@@ -1,5 +1,5 @@
 // bench: how fast is what is loaded now. tune: try several settings for one model and keep the best.
-import { lmstudio, ollama, longPrompt } from './runtimes.mjs';
+import { lmstudio, ollama, longPrompt, sameLoad, BENCH_PROMPT } from './runtimes.mjs';
 import { gpu as readGpu } from './system.mjs';
 import { median, gb } from './util.mjs';
 import { engines, engineFor, gpuRatio } from './engine.mjs';
@@ -11,7 +11,7 @@ import { CTX_LADDER } from './doctor.mjs';
  * (the GPU clock ramps up, other programs wake up), so report the median and the spread.
  * `makePrompt` makes each run unique, so no run can reuse the cache of the one before.
  */
-async function measure(rt, id, { makePrompt = () => undefined, runs = 3 } = {}) {
+async function measure(rt, id, { makePrompt = (i) => `Run ${Date.now()}-${i}. ${BENCH_PROMPT}`, runs = 3 } = {}) {
   await rt.bench(id, 64, makePrompt('warm'));
   const results = [];
   for (let i = 0; i < runs; i++) results.push(await rt.bench(id, 256, makePrompt(i)));
@@ -34,7 +34,12 @@ export async function bench({ log = () => {} } = {}) {
   if (await ollama.serverUp()) {
     for (const m of await ollama.loaded()) {
       log(`Measuring ${m.key} in Ollama...`);
-      out.push({ runtime: 'Ollama', model: m.key, ctx: m.ctx, gpuPercent: m.gpuPercent, ...(await measure(ollama, m.id)) });
+      const speed = await measure(ollama, m);
+      const after = (await ollama.loaded()).find((x) => x.id === m.id);
+      if (!sameLoad(m, after)) {
+        throw new Error(`Ollama loaded ${m.key} again with other settings while it was measured, so the result would be wrong. Load the model the way you use it, then try again.`);
+      }
+      out.push({ runtime: 'Ollama', model: m.key, ctx: m.ctx, gpuPercent: m.gpuPercent, ...speed });
     }
   }
   return out;

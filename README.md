@@ -72,8 +72,10 @@ LM Studio: the `lms` command must be on your PATH (run `lms bootstrap` once if i
 
 This is v0.1. Be aware:
 
-- Tested on Windows 11, NVIDIA RTX 4070 Laptop, LM Studio. **Ollama support is written but not yet
-  tested on a real machine.** macOS, Linux memory details, AMD, Intel and Apple GPUs are not checked yet.
+- Tested on one machine: Windows 11, NVIDIA RTX 4070 Laptop, with LM Studio (a 9B model) and Ollama
+  0.40 (a 3B model). macOS, Linux memory details, AMD, Intel and Apple GPUs are not checked yet.
+- `tune` works with LM Studio only.
+- `bench` uses a short prompt. With long texts a model is slower, most of all when part of it runs on the CPU.
 - Fit checks use LM Studio's own memory estimate, which tends to be cautious. A "tight fit" can run at
   full speed in short chats. On the test laptop, 32K of context did, but with long texts its speed
   was uneven. `tune` measures with about 3,000 tokens, so it does not show that slowdown.
@@ -84,7 +86,7 @@ This is v0.1. Be aware:
 
 ## Roadmap
 
-- v0.2: Ollama tested, Linux and macOS memory, AMD GPUs
+- v0.2: `tune` for Ollama, Linux and macOS memory, AMD GPUs
 - v0.3: `llm-doctor eval`: is Q4 as good as Q8 *on your tasks*? Quality, speed and memory side by side
 - v0.4: a shareable before/after card
 
