@@ -125,7 +125,8 @@ const rules = [
           (small
             ? 'With this little it costs some speed, not most of it: one of 29 layers of a 3B model made it about 10% slower with short texts and 18% with long ones.'
             : 'On an RTX 4070 laptop, a 3B model dropped from 92 tokens/s to 31 with half on the GPU, and to 17 on the CPU alone.'),
-        fix: room === null
+        // Elsewhere Ollama may leave a layer on the CPU on purpose, so do not promise that a reload helps.
+        fix: room === null || (s.gpu.vendor !== 'nvidia' && m.sizeGB <= room)
           ? ['Look for a num_gpu setting in your app or Modelfile and remove it.', ...smaller]
           : m.sizeGB <= room
           ? [`There is room for all of it now (about ${gb(room)}). Load it again: ollama stop ${m.key}, then use it as usual.`,
@@ -143,7 +144,7 @@ const rules = [
   },
 
   function sharedMemorySpill(s) {
-    if (!s.gpu || !s.sharedGpu) return;
+    if (s.gpu?.vendor !== 'nvidia' || !s.sharedGpu) return;
     const full = s.gpu.vramUsedGB / s.gpu.vramTotalGB > 0.9;
     const staging = s.models.filter((m) => m.loadMode === 'none').length * STAGING_GB;
     if (!full || s.sharedGpu.usedGB < SPILL_SHARED_GB + staging) return;
@@ -155,7 +156,7 @@ const rules = [
 
   function othersHoldVram(s) {
     const other = otherVramGB(s);
-    if (!s.gpu || other < OTHERS_VRAM_GB) return;
+    if (!s.gpu || s.gpu.unified || other < OTHERS_VRAM_GB) return;
     return { level: 'warn', title: `Other programs hold ${gb(other)} of VRAM`,
       why: `That is ${Math.round((100 * other) / s.gpu.vramTotalGB)}% of your GPU memory that the model cannot use.`,
       fix: ['Close games, video editors and extra browser windows, or turn off hardware acceleration in the browser.',
@@ -262,14 +263,14 @@ const rules = [
     if (s.gpu || !s.models.length) return;
     const out = [];
     if (s.models.some(isOnCpu)) {
-      out.push({ level: 'warn', title: 'No NVIDIA GPU found: the model runs on the CPU',
-        why: 'On the CPU, speed is limited by RAM bandwidth, so model size matters most. (AMD, Intel and Apple GPUs are not checked yet.)',
+      out.push({ level: 'warn', title: 'No supported GPU found: the model runs on the CPU',
+        why: 'On the CPU, speed is limited by RAM bandwidth, so model size matters most.',
         fix: ['Prefer models up to about 8B at Q4_K_M, or mixture-of-experts models with few active parameters.',
           'If this machine has another GPU, check the GPU settings of LM Studio or Ollama: it is not being used.'] });
     }
     if (s.models.some((m) => !isOnCpu(m))) {
-      out.push({ level: 'info', title: 'No NVIDIA GPU found: could not check whether the model fits in VRAM',
-        why: 'The memory of AMD, Intel and Apple GPUs is not checked yet.' });
+      out.push({ level: 'info', title: 'No supported GPU found: could not check whether the model fits in VRAM',
+        why: 'Memory limits for this GPU are not checked on this platform yet.' });
     }
     for (const m of s.models.filter((x) => x.runtime === 'lmstudio' && !x.share)) {
       out.push({ level: 'info', title: `${m.key}: llm-doctor could not see how it was loaded`,
