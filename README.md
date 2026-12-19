@@ -5,6 +5,13 @@
   For LM Studio and Ollama. No dependencies, nothing to configure.
 </p>
 
+<p align="center">
+  <a href="https://github.com/cumalibilgic/llm-doctor/actions/workflows/ci.yml"><img src="https://github.com/cumalibilgic/llm-doctor/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+</p>
+
+> **Early version.** So far it has been tried with real models on one Windows laptop with an NVIDIA GPU.
+> If it gets your machine wrong, please [open an issue](https://github.com/cumalibilgic/llm-doctor/issues/new).
+
 ```
 npx github:cumalibilgic/llm-doctor
 ```
@@ -30,7 +37,8 @@ The only difference was how much of the model was on the GPU: all of it, or half
 easy to miss once the model is loaded. Very long contexts, other programs holding VRAM, and Windows
 moving GPU memory into system RAM can slow a model down too.
 
-Tools like whichllm and llm-checker answer *"which model will fit?"* before you download.
+Tools like [whichllm](https://github.com/Andyyyy64/whichllm) and
+[llm-checker](https://github.com/signerless/llm-checker) answer *"which model will fit?"* before you download.
 llm-doctor answers *"why is the model I am running slow, and what do I change?"*, by looking at
 the setup you actually have and measuring it.
 
@@ -92,7 +100,9 @@ This is v0.1. Be aware:
 
 ## Contributing
 
-`npm test` runs the tests; they need no GPU and no runtime, and CI runs them on Windows, Linux and macOS. A run of `llm-doctor --json` from
-your machine, attached to an issue, is the most useful contribution right now.
+`npm test` runs the tests; they need no GPU and no runtime, and CI runs them on Windows, Linux and macOS.
+
+The most useful contribution right now is the output of `llm-doctor --json` from your machine, in an
+issue. Read it before you post it: it lists your models and the names of the programs using the most RAM.
 
 MIT licensed.
