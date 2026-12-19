@@ -15,7 +15,7 @@ const snapBase = (over = {}) => ({
   ...over,
 });
 
-test('planFixes creates safe actions for split LM Studio, parallel slots, Ollama room, and orphans', () => {
+test('planFixes creates safe actions for split LM Studio, Ollama room, and orphans', () => {
   const snap = snapBase({
     orphanEngines: [{ pid: 4321, path: 'old.gguf', vramGB: 2.1 }],
     models: [
@@ -45,8 +45,14 @@ test('planFixes creates safe actions for split LM Studio, parallel slots, Ollama
   assert.equal(actions.length, 3);
   assert.equal(actions[0].kind, 'kill-orphan');
   assert.equal(actions[1].kind, 'lms-reload');
-  assert.match(actions[1].command, /lms load qwen3\.5-9b -c 8192 --parallel 1 --gpu max/);
+  assert.match(actions[1].command, /lms load qwen3\.5-9b -c 8192 --parallel 4 --gpu max/);
+  assert.equal(actions[1].parallel, 4);
   assert.equal(actions[2].kind, 'ollama-reload');
+});
+
+test('planFixes leaves a healthy model alone, whatever its number of parallel slots', () => {
+  const m = { runtime: 'lmstudio', key: 'q', id: 'q', ctx: 8192, parallel: 4, share: { onGpu: 33, total: 33, percent: 100 }, est: { gpuGB: 5, totalGB: 5 }, heldGB: 5 };
+  assert.deepEqual(planFixes(snapBase({ models: [m] })), []);
 });
 
 test('applyFixes respects confirmation, executes mocked runtimes, and captures failures', async () => {

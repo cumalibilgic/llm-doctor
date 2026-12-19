@@ -31,6 +31,8 @@ export function parseEngine(line) {
   const kvTypeK = value('--cache-type-k', '-ctk') || null;
   const kvTypeV = value('--cache-type-v', '-ctv') || null;
   const kvNoOffload = args.includes('--no-kv-offload') || args.includes('-nkvo');
+  const kvUnified = args.includes('--kv-unified') || args.includes('-kvu') ? true
+    : args.includes('--no-kv-unified') || args.includes('-no-kvu') ? false : undefined;
   const port = Number(value('--port')) || undefined;
   const host = value('--host') || undefined;
   const alias = value('--alias', '-a') || undefined;
@@ -44,6 +46,7 @@ export function parseEngine(line) {
     ...(kvTypeK ? { kvTypeK } : {}),
     ...(kvTypeV ? { kvTypeV } : {}),
     ...(kvNoOffload ? { kvOffload: false } : {}),
+    ...(kvUnified !== undefined ? { kvUnified } : {}),
     ...(port ? { port } : {}),
     ...(host ? { host } : {}),
     ...(alias ? { alias } : {}),

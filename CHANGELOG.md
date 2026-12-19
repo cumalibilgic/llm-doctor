@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- LM Studio's default of 4 parallel slots was reported as multiplying KV cache memory by 4, and `fix` reloaded healthy models because of it. With a unified KV cache the slots share one pool (measured: 4.77 GB with 1 slot, 4.84 GB with 4).
+- `fix` keeps the number of parallel slots a model was loaded with.
+
 ## 0.3.0
 
 ### Added

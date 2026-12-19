@@ -87,7 +87,7 @@ Run `llm-doctor bench --card=svg`, `llm-doctor eval modelA modelB --card=svg`, o
 - LM Studio and standalone `llama-server` (`llama.cpp`) models with only part of their layers on the GPU, read from the running engine
 - A model that does not fit in VRAM at its context length, or only just, and a context that would
 - Flash Attention disabled, KV cache left on CPU, or unquantized `f16` KV cache on tight/long contexts
-- Multiple LM Studio parallel slots (`--parallel > 1`) multiplying KV cache VRAM
+- LM Studio parallel slots that do not share one KV cache (Unified KV Cache turned off)
 - Unloaded orphan `llama-server` processes still holding VRAM
 - Ollama models split between the GPU and the CPU, on any GPU
 - Windows "sysmem fallback": GPU memory spilling into shared system RAM
