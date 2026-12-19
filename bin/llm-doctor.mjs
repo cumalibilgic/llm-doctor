@@ -52,6 +52,13 @@ const { cmd, positional, values, unknown } = parsed;
 const model = positional[1];
 const log = json ? () => {} : (s) => console.log(dim(s));
 
+/** Run doctor(), showing that something is happening meanwhile. */
+async function examine() {
+  const show = !json && process.stderr.isTTY;
+  if (show) process.stderr.write(dim('Checking this machine and the loaded models...'));
+  try { return await doctor(); } finally { if (show) process.stderr.write('\r\x1b[K'); }
+}
+
 function printSystem(s) {
   const g = s.gpu
     ? s.gpu.unified
@@ -97,12 +104,12 @@ try {
     console.error(`Unknown option "${unknown}".\n\n${HELP}`);
     process.exitCode = 2;
   } else if (cmd === 'doctor') {
-    const { snap, findings } = await doctor();
+    const { snap, findings } = await examine();
     if (json) console.log(JSON.stringify({ snap, findings }, null, 2));
     else { printSystem(snap); printFindings(findings, snap.models.length); }
     process.exitCode = findings.some((f) => f.level === 'error') ? 1 : 0;
   } else if (cmd === 'fix') {
-    const { snap, findings } = await doctor();
+    const { snap, findings } = await examine();
     const actions = planFixes(snap);
     const doBench = parsed.flags.has('--bench');
     if (!actions.length) {
@@ -117,7 +124,7 @@ try {
         log,
       });
       const anyApplied = applied.some((a) => a.status === 'applied');
-      const after = anyApplied ? await doctor() : null;
+      const after = anyApplied ? await examine() : null;
       const afterBench = doBench && anyApplied ? await bench({ log }) : null;
       const comparison = beforeBench && afterBench ? pairBenchResults(snap, beforeBench, after.snap, afterBench) : null;
       if (json) {

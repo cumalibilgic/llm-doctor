@@ -342,6 +342,13 @@ test('parseEngine reads whether the KV cache is unified', () => {
   assert.equal(unified(''), undefined);
 });
 
+test('runAsync gives the output, and null for a missing program or a failure', async () => {
+  const { runAsync } = await import('../src/util.mjs');
+  assert.equal(await runAsync(process.execPath, ['-e', 'process.stdout.write("hi")']), 'hi');
+  assert.equal(await runAsync(process.execPath, ['-e', 'process.exit(3)']), null);
+  assert.equal(await runAsync('llm-doctor-no-such-program', []), null);
+});
+
 test('modelAlsoInRam sums multiple matching engine processes', () => {
   const procs = [{ name: 'llama-server', gb: 2.5 }, { name: 'llama-server', gb: 2.0 }];
   const f = diagnose(base({ processes: procs, models: [lm(8192, 7.0, { sizeGB: 6.1 })] }));

@@ -1,6 +1,6 @@
 // Adapters for the local runtimes. Each one answers: is it running, what is loaded and how,
 // and how fast does it generate.
-import { run, runOrThrow, getJSON, parseNum } from './util.mjs';
+import { run, runAsync, runOrThrow, getJSON, parseNum } from './util.mjs';
 
 export const BENCH_PROMPT = 'Explain how a hash map works, step by step, with a short JavaScript example.';
 
@@ -33,7 +33,18 @@ export const lmstudio = {
 
   /** Loaded models with their load settings, from `lms ps --json`. */
   loaded() {
-    const out = run('lms', ['ps', '--json'], { timeout: 30_000 });
+    return this.parseLoaded(run('lms', ['ps', '--json'], { timeout: 30_000 }));
+  },
+
+  /** hasCli(), serverUp() and loaded() at the same time. */
+  async status() {
+    const [version, server, ps] = await Promise.all([
+      runAsync('lms', ['version'], { timeout: 15_000 }), this.serverUp(), runAsync('lms', ['ps', '--json'], { timeout: 30_000 })]);
+    const cli = version != null;
+    return { cli, server, loaded: cli ? this.parseLoaded(ps) : [] };
+  },
+
+  parseLoaded(out) {
     if (!out) return [];
     let list;
     try { list = JSON.parse(out.slice(out.indexOf('['))); } catch { return []; }
