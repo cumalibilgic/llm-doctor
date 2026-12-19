@@ -37,6 +37,9 @@ export function vramBudgetGB(snap, model) {
   return snap.gpu.vramTotalGB * (isSplit(model) ? VRAM_USABLE_FREE : VRAM_USABLE) - otherVramGB(snap);
 }
 
+/** The next power of two that holds a prompt and leaves room for the answer. */
+export const contextFor = (prompt) => 2 ** Math.ceil(Math.log2(prompt + 1024));
+
 const ramIsLow = ({ ram: { totalGB, freeGB } }) => freeGB / totalGB < RAM_LOW_FRACTION || freeGB < 1.5;
 
 /** Advice to unload other loaded models that are occupying significant VRAM. */
@@ -163,6 +166,25 @@ const rules = [
           : [...smaller, ...otherLoadedModelsFix(s, m)],
       };
     });
+  },
+
+  // Measured with Ollama 0.40: of 7260 tokens in a 4096-token context the model got 2050, with a normal reply.
+  function ollamaCutPrompts(s) {
+    const t = s.truncations;
+    if (!t) return;
+    const needed = contextFor(t.prompt);
+    const loaded = s.models.filter((m) => m.runtime === 'ollama');
+    const fixed = loaded.length > 0 && loaded.every((m) => m.ctx >= needed);
+    return {
+      level: fixed ? 'info' : 'warn',
+      title: `Ollama cut off ${t.count === 1 ? 'a prompt' : `${t.count} prompts`} in the last 24 hours`,
+      why: `${t.count === 1 ? 'It' : 'The longest'} had ${t.prompt} tokens, and the model only saw ${t.kept} of them. Ollama does this when a prompt does not fit in the context, and tells neither you nor your app: the model just seems to forget or ignore things.`,
+      fix: fixed
+        ? [`The context loaded now is long enough for that prompt, so there is nothing to change.`]
+        : [`Use a context of at least ${needed} tokens: the context length slider in the Ollama app's settings, or OLLAMA_CONTEXT_LENGTH=${needed} and a restart of Ollama.`,
+          'Apps that use the OpenAI-compatible address (/v1) cannot set it themselves, so it has to be set in Ollama.',
+          'A longer context needs more VRAM. To see what it costs: llm-doctor tune <model>'],
+    };
   },
 
   function battery(s) {

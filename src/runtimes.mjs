@@ -141,6 +141,11 @@ export const ollama = {
     return (await getJSON(`${this.base}/api/version`)) != null;
   },
 
+  /** Whether the server is on this machine, so that its log is too. */
+  isLocal() {
+    return ['127.0.0.1', 'localhost', '[::1]'].includes(new URL(this.base).hostname);
+  },
+
   /** `size_vram` below `size` means part of the model runs on the CPU. */
   async loaded() {
     const ps = await getJSON(`${this.base}/api/ps`);
