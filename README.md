@@ -62,7 +62,7 @@ Tools like [whichllm](https://github.com/Andyyyy64/whichllm), [llmfit](https://g
 | Command | What it does |
 |---|---|
 | `llm-doctor` | Checks the machine and every loaded model, and says what to change |
-| `llm-doctor fix` | Applies safe runtime fixes (prompts before changing anything; pass `--yes` to skip prompts) |
+| `llm-doctor fix` | Applies safe runtime fixes (add `--bench` to measure before/after speedup, `--card=md\|svg` to export it) |
 | `llm-doctor bench` | Measures the loaded models: decode & prompt tokens/s (median and spread over 3 runs), TTFT, and GPU clock, power & temp |
 | `llm-doctor bench --card` | Prints a shareable terminal box (`--card`), Markdown table (`--card=md`), or dark SVG card (`--card=svg`) |
 | `llm-doctor tune [model]` | Loads the model at several context lengths, measures each with a ~3,000-token prompt, recommends one and says how to set it |
@@ -136,7 +136,7 @@ This is v0.2 (see [CHANGELOG.md](CHANGELOG.md)). Be aware:
 
 - v0.2: Linux and macOS memory, AMD & Apple Silicon GPUs, standalone `llama-server`, interactive `fix`, live `watch`, and `--card` (`md` & `svg`) — implemented
 - v0.3: `llm-doctor eval` side-by-side speed, memory, and answer quality comparison — implemented
-- v0.4: Windows any-GPU VRAM ([#4](https://github.com/cumalibilgic/llm-doctor/pull/4)) & automated before/after comparison cards
+- v0.4: automated before/after comparison cards (`fix --bench --card=svg`) — implemented; Windows any-GPU VRAM ([#4](https://github.com/cumalibilgic/llm-doctor/pull/4)) in progress
 
 ## Contributing
 

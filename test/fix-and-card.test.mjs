@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { planFixes, applyFixes } from '../src/fix.mjs';
-import { formatBenchCard } from '../src/card.mjs';
+import { formatBenchCard, pairBenchResults, formatBeforeAfterCard, formatBeforeAfterSvg } from '../src/card.mjs';
 import { parseCliArgs } from '../src/util.mjs';
 
 const snapBase = (over = {}) => ({
@@ -122,4 +122,30 @@ test('CLI arg parser handles optional --card and --card=md', () => {
 
   const c = parseCliArgs(['bench', '--json=yes'], { flags: ['--json'], optionalValueFlags: ['--card'] });
   assert.equal(c.unknown, '--json=yes');
+});
+
+test('pairBenchResults and before/after formatters compute speedup and render cards', () => {
+  const beforeSnap = snapBase({ models: [{ runtime: 'lmstudio', key: 'qwen3.5-9b', share: { onGpu: 17, total: 33, percent: 52 } }] });
+  const afterSnap = snapBase({ models: [{ runtime: 'lmstudio', key: 'qwen3.5-9b', share: { onGpu: 33, total: 33, percent: 100 } }] });
+  const beforeBench = [{ runtime: 'LM Studio', model: 'qwen3.5-9b', ctx: 4096, tps: 15.0 }];
+  const afterBench = [{ runtime: 'LM Studio', model: 'qwen3.5-9b', ctx: 4096, tps: 42.0 }];
+
+  const pairs = pairBenchResults(beforeSnap, beforeBench, afterSnap, afterBench);
+  assert.equal(pairs.length, 1);
+  assert.equal(pairs[0].speedup, 2.8);
+  assert.equal(pairs[0].beforeShare, '17/33 GPU layers');
+  assert.equal(pairs[0].afterShare, '33/33 GPU layers');
+
+  const text = formatBeforeAfterCard(pairs, afterSnap, { format: 'text' });
+  assert.match(text, /15\.0 → 42\.0 tok\/s \(2\.80×\)/);
+  assert.match(text, /17\/33 GPU layers → 33\/33 GPU layers/);
+
+  const md = formatBeforeAfterCard(pairs, afterSnap, { format: 'md' });
+  assert.match(md, /\| Model \| Before \| After \| Speedup \|/);
+  assert.match(md, /\*\*2\.80×\*\*/);
+
+  const svg = formatBeforeAfterSvg(pairs, afterSnap);
+  assert.match(svg, /llm-doctor fix · before → after/);
+  assert.match(svg, /2\.80×/);
+  assert.match(svg, /<\/svg>$/);
 });
