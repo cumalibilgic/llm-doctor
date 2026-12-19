@@ -4,6 +4,7 @@ import { doctor, snapshot } from '../src/doctor.mjs';
 import { bench, tune, parseContexts } from '../src/tune.mjs';
 import { planFixes, applyFixes } from '../src/fix.mjs';
 import { formatBenchCard } from '../src/card.mjs';
+import { evaluateModels, loadEvalPrompts, formatEvalReport, DEFAULT_EVAL_PROMPTS } from '../src/eval.mjs';
 import { gb, parseCliArgs } from '../src/util.mjs';
 
 const require = createRequire(import.meta.url);
@@ -22,17 +23,20 @@ Usage:
   llm-doctor bench        measure the speed of the loaded models
   llm-doctor tune [model] try context lengths for a model and recommend one
   llm-doctor tune [model] --ctx 4096,8192   try only these context lengths
+  llm-doctor eval <a> <b> compare two models or quantizations side by side
 
 Options:
-  --card[=md]  print a shareable benchmark card (terminal box or Markdown)
-  --yes, -y    apply fixes without prompting
-  --json       machine-readable output
-  --version    show version
-  --help       this text`;
+  --prompts <file>  custom prompts (.json or .txt) for eval
+  --full            print full model answers in eval
+  --card[=md]       print a shareable benchmark/eval card (terminal box or Markdown)
+  --yes, -y         apply fixes without prompting
+  --json            machine-readable output
+  --version         show version
+  --help            this text`;
 
 const parsed = parseCliArgs(process.argv.slice(2), {
-  flags: ['--json', '--help', '-h', '--version', '-v', '--yes', '-y'],
-  valueFlags: ['--ctx'],
+  flags: ['--json', '--help', '-h', '--version', '-v', '--yes', '-y', '--full'],
+  valueFlags: ['--ctx', '--prompts'],
   optionalValueFlags: ['--card'],
 });
 const json = parsed.flags.has('--json');
@@ -154,6 +158,13 @@ try {
         console.log(dim(`In other apps: set the context length (num_ctx) to ${res.best.ctx}. For every model: the OLLAMA_CONTEXT_LENGTH variable.`));
       }
     }
+  } else if (cmd === 'eval') {
+    const ctxVal = Object.hasOwn(values, '--ctx') ? parseContexts(values['--ctx'])[0] : 4096;
+    const prompts = values['--prompts'] ? loadEvalPrompts(values['--prompts']) : DEFAULT_EVAL_PROMPTS;
+    const report = await evaluateModels({ models: positional.slice(1), ctx: ctxVal, prompts, log });
+    if (json) console.log(JSON.stringify(report, null, 2));
+    else if (parsed.flags.has('--card')) console.log(formatEvalReport(report, { format: 'md' }));
+    else console.log(formatEvalReport(report, { format: 'text', full: parsed.flags.has('--full') }));
   } else {
     console.error(`Unknown command "${cmd}".\n\n${HELP}`);
     process.exitCode = 2;
