@@ -196,3 +196,37 @@ export const ollama = {
     };
   },
 };
+
+// ---------- Standalone llama.cpp (llama-server) ----------
+
+export const llamacpp = {
+  name: 'llama-server',
+
+  async serverUp(baseUrl) {
+    const health = await getJSON(`${baseUrl}/health`, { timeout: 1500 });
+    if (health && (health.status === 'ok' || health.status === 'no slot available')) return true;
+    const models = await getJSON(`${baseUrl}/v1/models`, { timeout: 1500 });
+    return Array.isArray(models?.data);
+  },
+
+  async bench(model, maxTokens = 256, prompt = BENCH_PROMPT) {
+    const t0 = performance.now();
+    const res = await getJSON(`${model.baseUrl}/v1/chat/completions`, {
+      method: 'POST', timeout: 600_000,
+      body: {
+        ...(model.id ? { model: model.id } : {}),
+        max_tokens: maxTokens,
+        temperature: 0,
+        stream: false,
+        messages: [{ role: 'user', content: prompt }],
+      },
+    });
+    const elapsed = (performance.now() - t0) / 1000;
+    const tokens = res?.timings?.predicted_n ?? res?.usage?.completion_tokens;
+    if (!tokens) throw new Error(`llama-server did not answer the benchmark request for "${model.key}".`);
+    const tps = res.timings?.predicted_per_second || (elapsed > 0 ? tokens / elapsed : 0);
+    const ttft = res.timings?.prompt_ms != null ? res.timings.prompt_ms / 1000 : elapsed;
+    const promptTps = res.timings?.prompt_per_second || null;
+    return { tps, ttft, tokens, ...(promptTps ? { promptTps } : {}) };
+  },
+};

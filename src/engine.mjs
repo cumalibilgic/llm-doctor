@@ -1,6 +1,7 @@
 // How a model is really loaded: read from the running llama-server process, not from an estimate.
 // LM Studio's CLI reports the context length but not how many layers went to the GPU.
-import { openSync, readSync, closeSync } from 'node:fs';
+import { openSync, readSync, closeSync, statSync } from 'node:fs';
+import { basename } from 'node:path';
 import { run } from './util.mjs';
 
 /** Split a command line into arguments, honouring double quotes (paths with spaces). */
@@ -30,6 +31,9 @@ export function parseEngine(line) {
   const kvTypeK = value('--cache-type-k', '-ctk') || null;
   const kvTypeV = value('--cache-type-v', '-ctv') || null;
   const kvNoOffload = args.includes('--no-kv-offload') || args.includes('-nkvo');
+  const port = Number(value('--port')) || undefined;
+  const host = value('--host') || undefined;
+  const alias = value('--alias', '-a') || undefined;
   return {
     path,
     gpuLayers: Number(layers),
@@ -40,6 +44,9 @@ export function parseEngine(line) {
     ...(kvTypeK ? { kvTypeK } : {}),
     ...(kvTypeV ? { kvTypeV } : {}),
     ...(kvNoOffload ? { kvOffload: false } : {}),
+    ...(port ? { port } : {}),
+    ...(host ? { host } : {}),
+    ...(alias ? { alias } : {}),
   };
 }
 
@@ -88,6 +95,16 @@ export function parseProcess(line) {
   return e ? { ...e, pid: Number(pid) } : null;
 }
 
+function fileSizeGB(path) {
+  try { return statSync(path).size / 2 ** 30; } catch { return null; }
+}
+
+/** Build a URL for a running llama-server process (defaults to 127.0.0.1:8080). */
+export function llamaServerUrl(e) {
+  const host = !e?.host || e.host === '0.0.0.0' || e.host === '::' ? '127.0.0.1' : e.host;
+  return `http://${host}:${e?.port || 8080}`;
+}
+
 /** Every running llama-server, with its GPU share when the model file could be read. */
 export function engines() {
   const out = process.platform === 'win32'
@@ -95,7 +112,15 @@ export function engines() {
       "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-CimInstance Win32_Process -Filter \"Name='llama-server.exe'\" | % { [string]$_.ProcessId + ' ' + $_.CommandLine }"])
     : run('ps', ['-axo', 'pid=,args=']);
   return (out || '').split(/\r?\n/).filter((l) => l.includes('llama-server')).map(parseProcess).filter(Boolean)
-    .map((e) => ({ ...e, share: gpuShare(e.gpuLayers, layersInFile(e.path)) }));
+    .map((e) => {
+      const sizeGB = fileSizeGB(e.path);
+      return {
+        ...e,
+        name: e.alias || basename(e.path).replace(/\.gguf$/i, ''),
+        ...(sizeGB ? { sizeGB } : {}),
+        share: gpuShare(e.gpuLayers, layersInFile(e.path)),
+      };
+    });
 }
 
 /** The engine serving this model: same file, and the same context when that file is loaded twice. */

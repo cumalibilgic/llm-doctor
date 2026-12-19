@@ -41,14 +41,14 @@ const ramIsLow = ({ ram: { totalGB, freeGB } }) => freeGB / totalGB < RAM_LOW_FR
 
 const rules = [
   function noRuntime(s) {
-    if (s.runtimes.lmstudio.cli || s.runtimes.ollama.server) return;
+    if (s.runtimes.lmstudio.cli || s.runtimes.ollama.server || s.runtimes.llamacpp?.server) return;
     return { level: 'error', title: 'No local LLM runtime found',
-      why: 'Neither the LM Studio command line (lms) nor an Ollama server on port 11434 answered.',
-      fix: ['LM Studio: install it, then run "lms bootstrap" once so "lms" is on your PATH.', 'Ollama: start it with "ollama serve".'] };
+      why: 'Neither the LM Studio command line (lms), an Ollama server on port 11434, nor a running llama-server answered.',
+      fix: ['LM Studio: install it, then run "lms bootstrap" once so "lms" is on your PATH.', 'Ollama: start it with "ollama serve".', 'llama.cpp: start "llama-server -m model.gguf -ngl 99".'] };
   },
 
   function noModel(s) {
-    if (s.models.length || !(s.runtimes.lmstudio.cli || s.runtimes.ollama.server)) return;
+    if (s.models.length || !(s.runtimes.lmstudio.cli || s.runtimes.ollama.server || s.runtimes.llamacpp?.server)) return;
     return { level: 'info', title: 'No model is loaded',
       why: 'The settings that make a model slow only show once it is loaded.',
       fix: ['Load the model you use, then run llm-doctor again.',
@@ -73,6 +73,18 @@ const rules = [
           : ['All of it does not seem to fit in VRAM: pick a smaller quantization or a smaller model.', 'To be sure, measure it: llm-doctor tune'],
       };
     });
+  },
+
+  function llamacppSplit(s) {
+    return s.models.filter((m) => m.runtime === 'llamacpp' && isSplit(m) && (s.gpu || !isOnCpu(m))).map((m) => ({
+      level: 'error',
+      title: `${m.key}: only ${m.share.onGpu} of ${m.share.total} layers are on the GPU`,
+      why: 'The other layers run on the CPU, and every token has to wait for them.',
+      fix: [
+        'Put all layers on the GPU: restart llama-server with -ngl 99 (or --n-gpu-layers 99).',
+        ...(m.ctx > 8192 ? ['If it does not fit in VRAM, lower -c (context size) or use a smaller quantization.'] : []),
+      ],
+    }));
   },
 
   function lmstudioFit(s) {
@@ -218,35 +230,42 @@ const rules = [
   },
 
   function kvNotOffloaded(s) {
-    return s.models.filter((m) => m.runtime === 'lmstudio' && !isOnCpu(m) && m.kvOffload === false).map((m) => ({
+    return s.models.filter((m) => (m.runtime === 'lmstudio' || m.runtime === 'llamacpp') && !isOnCpu(m) && m.kvOffload === false).map((m) => ({
       level: 'warn',
       title: `${m.key} keeps its KV cache on the CPU`,
       why: 'Even with model weights on the GPU, keeping the KV cache in system RAM forces every generated token to read conversation memory over PCIe.',
-      fix: ['In LM Studio: enable "Offload KV Cache to GPU" in the model\'s load settings, then load it again.'],
+      fix: [m.runtime === 'llamacpp'
+        ? 'Restart llama-server without --no-kv-offload (-nkvo).'
+        : 'In LM Studio: enable "Offload KV Cache to GPU" in the model\'s load settings, then load it again.'],
     }));
   },
 
   function kvCacheOptimization(s) {
     return s.models.filter((m) => {
-      if (m.runtime !== 'lmstudio' || !m.share || isOnCpu(m)) return false;
+      if ((m.runtime !== 'lmstudio' && m.runtime !== 'llamacpp') || !m.share || isOnCpu(m)) return false;
       const over = !!(s.gpu && m.est && m.est.gpuGB > vramBudgetGB(s, m));
       const f16Kv = (!m.kvTypeK || /^f16$/i.test(m.kvTypeK)) || (!m.kvTypeV || /^f16$/i.test(m.kvTypeV));
       return m.flashAttn === false || ((over || m.ctx >= 16384) && f16Kv);
     }).map((m) => {
       const over = !!(s.gpu && m.est && m.est.gpuGB > vramBudgetGB(s, m));
+      const isLlamaCpp = m.runtime === 'llamacpp';
       if (m.flashAttn === false) {
         return {
           level: over || m.ctx >= 16384 ? 'warn' : 'info',
           title: `Flash Attention is disabled on ${m.key}`,
           why: 'Without Flash Attention, prompt processing slows down on longer contexts and KV cache memory cannot be quantized.',
-          fix: ['In LM Studio: turn on "Flash Attention" in the model\'s load settings, then load it again.'],
+          fix: [isLlamaCpp
+            ? 'Restart llama-server with -fa on (or --flash-attn).'
+            : 'In LM Studio: turn on "Flash Attention" in the model\'s load settings, then load it again.'],
         };
       }
       return {
         level: 'info',
         title: `${m.key} uses unquantized f16 KV cache`,
         why: 'With long contexts or tight VRAM, f16 KV cache takes twice as much memory as Q8_0. Quantizing KV cache (with Flash Attention enabled) cuts context VRAM roughly in half.',
-        fix: ['In LM Studio: turn on "Flash Attention" and set K/V Cache Quantization to Q8_0 in the model\'s load settings.'],
+        fix: [isLlamaCpp
+          ? 'Restart llama-server with -fa on -ctk q8_0 -ctv q8_0.'
+          : 'In LM Studio: turn on "Flash Attention" and set K/V Cache Quantization to Q8_0 in the model\'s load settings.'],
       };
     });
   },

@@ -1,10 +1,10 @@
 // bench: how fast is what is loaded now. tune: try several settings for one model and keep the best.
-import { lmstudio, ollama, longPrompt, sameLoad, keepAlive, BENCH_PROMPT } from './runtimes.mjs';
+import { lmstudio, ollama, llamacpp, longPrompt, sameLoad, keepAlive, BENCH_PROMPT } from './runtimes.mjs';
 import { gpu as readGpu, onBattery, watchGpu } from './system.mjs';
 import { median, gb } from './util.mjs';
 import { engines, engineFor, gpuRatio } from './engine.mjs';
 import { FAR_OVER, VRAM_USABLE_FREE } from './rules.mjs';
-import { CTX_LADDER } from './doctor.mjs';
+import { CTX_LADDER, classifyExtraEngines } from './doctor.mjs';
 
 /**
  * One warm-up, then `runs` measured generations. On a laptop one run can be off by half
@@ -39,13 +39,19 @@ export async function bench({ log = () => {} } = {}) {
   const out = [];
   const battery = onBattery();
   if (battery) log(ON_BATTERY);
-  if (lmstudio.hasCli()) {
-    const loaded = lmstudio.loaded();
-    if (loaded.length && !(await lmstudio.serverUp())) throw new Error(SERVER_OFF);
-    for (const m of loaded) {
+  const hasLm = lmstudio.hasCli();
+  const loadedLm = hasLm ? lmstudio.loaded() : [];
+  if (hasLm) {
+    if (loadedLm.length && !(await lmstudio.serverUp())) throw new Error(SERVER_OFF);
+    for (const m of loadedLm) {
       log(`Measuring ${m.key} in LM Studio...`);
       out.push({ runtime: 'LM Studio', model: m.key, ctx: m.ctx, onBattery: battery, ...(await measure(lmstudio, m.id)) });
     }
+  }
+  const { standalone } = await classifyExtraEngines(engines(), loadedLm, hasLm);
+  for (const m of standalone) {
+    log(`Measuring ${m.key} in llama-server...`);
+    out.push({ runtime: 'llama-server', model: m.key, ctx: m.ctx, onBattery: battery, ...(await measure(llamacpp, m)) });
   }
   if (await ollama.serverUp()) {
     for (const m of await ollama.loaded()) {
