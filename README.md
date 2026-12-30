@@ -98,7 +98,7 @@ Tools like [whichllm](https://github.com/Andyyyy64/whichllm), [llmfit](https://g
 | `llm-doctor bench` | Measures the loaded models and says if that is normal for your GPU: decode & prompt tokens/s (median and spread over 3 runs), TTFT, and GPU clock, power & temp |
 | `llm-doctor bench --card` | Prints a shareable terminal box (`--card`), Markdown table (`--card=md`), or dark SVG card (`--card=svg`) |
 | `llm-doctor tune [model]` | Loads the model at several context lengths, measures each with a ~3,000-token prompt, recommends one and says how to set it |
-| `llm-doctor eval <a> <b>` | Compares two models or quantizations on the same prompts (or `--prompts file`) for speed, VRAM, and answer quality |
+| `llm-doctor eval <a> <b>` | Compares two models or quantizations on the same prompts (or `--prompts file`) for speed, VRAM, and answers. The four built-in prompts are a quick check, not a benchmark: use your own to judge quality |
 | `llm-doctor watch` | Monitors RAM, VRAM, shared-memory spill, GPU clock/power/temp, and loaded models live |
 
 Add `--json` to any command for machine-readable output. `llm-doctor` exits with 1 when it finds a problem.
