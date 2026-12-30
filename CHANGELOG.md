@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.5.1
+
+### Added
+- A standalone `llama-server` started with `-hf` is checked too. The model file and the context length come from the server itself.
+
+### Changed
+- `eval` asks what a line of JavaScript prints instead of asking for a function, and checks the answer. Results of the `code` question cannot be compared with earlier versions.
+
+### Fixed
+- `fix` offered to stop a `llama-server` you had started yourself when its model was in LM Studio's folder, and `fix --yes` stopped it without asking. The same could happen to engines in use when `lms ps` failed.
+- A `llama-server` started without `-ngl`, or with `-ngl auto` or `-ngl all`, was not seen.
+- `fix` shortened the context of a healthy model that was only a tight fit in VRAM.
+- When `fix` could not load a model with its new settings, the model stayed unloaded. It is loaded with its old settings again.
+
 ## 0.5.0
 
 ### Added
