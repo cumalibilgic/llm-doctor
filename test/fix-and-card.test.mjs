@@ -97,6 +97,24 @@ test('applyFixes respects confirmation, executes mocked runtimes, and captures f
   ]);
 });
 
+test('applyFixes loads the model the way it was when the new settings fail', async () => {
+  const model = { runtime: 'lmstudio', key: 'q', id: 'mine', ctx: 8192, parallel: 2, share: { onGpu: 17, total: 33, percent: 52 }, est: { gpuGB: 5, totalGB: 5 }, heldGB: 3 };
+  const actions = planFixes(snapBase({ models: [model] }));
+  const run = async (load) => {
+    const loads = [];
+    const [r] = await applyFixes(actions, { yes: true, lms: { unload: () => {}, load: (key, o) => { loads.push(o); load(o); } } });
+    return { r, loads };
+  };
+
+  const once = await run((o) => { if (o.gpu === 'max') throw new Error('out of memory'); });
+  assert.equal(once.r.status, 'failed');
+  assert.match(once.r.error, /out of memory\n.*old settings again/);
+  assert.deepEqual(once.loads[1], { ctx: 8192, gpu: '0.515', id: 'mine', parallel: 2 });
+
+  const never = await run(() => { throw new Error('out of memory'); });
+  assert.match(never.r.error, /not loaded now/);
+});
+
 test('formatBenchCard renders both terminal box and Markdown table', () => {
   const snap = snapBase({
     models: [{ runtime: 'lmstudio', key: 'qwen3.5-9b', share: { onGpu: 33, total: 33, percent: 100 } }],
