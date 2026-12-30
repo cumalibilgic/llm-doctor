@@ -235,6 +235,12 @@ export const llamacpp = {
     return Array.isArray(models?.data);
   },
 
+  /** What the command line may leave out: the model file (with -hf) and the context length. */
+  async props(baseUrl) {
+    const props = await getJSON(`${baseUrl}/props`, { timeout: 1500 });
+    return { path: props?.model_path, ctx: props?.default_generation_settings?.n_ctx };
+  },
+
   async bench(model, maxTokens = 256, prompt = BENCH_PROMPT) {
     const t0 = performance.now();
     const res = await getJSON(`${model.baseUrl}/v1/chat/completions`, {

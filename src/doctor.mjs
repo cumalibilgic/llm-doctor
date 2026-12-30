@@ -1,7 +1,7 @@
 // Gather a snapshot (the only part that touches the machine), then hand it to the rules.
 import { snapshotSystem, processVramGB } from './system.mjs';
 import { lmstudio, ollama, llamacpp } from './runtimes.mjs';
-import { enginesAsync, engineFor, gpuRatio, llamaServerUrl } from './engine.mjs';
+import { enginesAsync, engineFor, fileFacts, gpuRatio, llamaServerUrl } from './engine.mjs';
 import { ollamaTruncations } from './ollama-log.mjs';
 import { diagnose, vramBudgetGB, isSplit } from './rules.mjs';
 
@@ -37,7 +37,7 @@ export async function classifyExtraEngines(running, loadedLm, hasLmCli, { getPro
   }
   const standalone = [];
   const orphans = [];
-  for (const e of running) {
+  for (let e of running) {
     if (matchedPids.has(e.pid) || isOllamaPath(e.path)) continue;
     if (loadedLm.some((m) => m.path && normPath(e.path).endsWith(normPath(m.path)))) continue;
     if (hasLmCli && e.fromLmStudio) {
@@ -46,6 +46,11 @@ export async function classifyExtraEngines(running, loadedLm, hasLmCli, { getPro
     }
     const baseUrl = llamaServerUrl(e);
     if (await llamacpp.serverUp(baseUrl)) {
+      if (!e.path || !e.ctx) {
+        const props = await llamacpp.props(baseUrl);
+        if (!e.path && props.path) e = { ...e, path: props.path, ...fileFacts({ ...e, path: props.path }) };
+        if (!e.ctx && props.ctx) e = { ...e, ctx: props.ctx };
+      }
       const vram = getProcessVram(e.pid) ?? (e.share && e.sizeGB ? (e.sizeGB * e.share.percent) / 100 : e.sizeGB);
       standalone.push({
         runtime: 'llamacpp',

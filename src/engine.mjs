@@ -31,7 +31,8 @@ export function parseEngine(line) {
   };
   const layers = value('--n-gpu-layers', '--gpu-layers', '-ngl');
   const path = value('--model', '-m');
-  if (!path || !/(?:^|\/)llama-server(?:\.exe)?$/i.test(programOf(line))) return null;
+  const repo = value('--hf-repo', '-hf', '-hfr');
+  if ((!path && !repo) || !/(?:^|\/)llama-server(?:\.exe)?$/i.test(programOf(line))) return null;
   const faVal = value('--flash-attn', '-fa');
   const hasFa = args.includes('--flash-attn') || args.includes('-fa') || args.some((a) => /^(--flash-attn|-fa)=/.test(a));
   const flashAttn = hasFa
@@ -47,6 +48,7 @@ export function parseEngine(line) {
   const alias = value('--alias', '-a') || undefined;
   return {
     path,
+    ...(path ? {} : { repo }), // the file is in a cache; the server knows where
     gpuLayers: layerCount(layers),
     ctx: Number(value('--ctx-size', '-c')) || undefined,
     loadMode: value('--load-mode') || null,
@@ -156,22 +158,20 @@ export const enginesAsync = async () => parseEngines(await runAsync(...LIST_ENGI
 
 function parseEngines(out) {
   return (out || '').split(/\r?\n/).filter((l) => l.includes('llama-server')).map(parseProcess).filter(Boolean)
-    .map((e) => {
-      const sizeGB = fileSizeGB(e.path);
-      return {
-        ...e,
-        name: e.alias || basename(e.path).replace(/\.gguf$/i, ''),
-        ...(sizeGB ? { sizeGB } : {}),
-        share: gpuShare(e.gpuLayers, layersInFile(e.path)),
-      };
-    });
+    .map((e) => ({ ...e, name: e.alias || e.repo || basename(e.path).replace(/\.gguf$/i, ''), ...fileFacts(e) }));
+}
+
+/** What the model file adds to the command line: its size, and with that the share of layers on the GPU. */
+export function fileFacts({ path, gpuLayers }) {
+  const sizeGB = fileSizeGB(path);
+  return { ...(sizeGB ? { sizeGB } : {}), share: gpuShare(gpuLayers, layersInFile(path)) };
 }
 
 /** The engine serving this model: same file, and the same context when that file is loaded twice. */
 export function engineFor(list, model) {
   const norm = (p) => p.replace(/\\/g, '/').toLowerCase();
   if (!model.path) return null;
-  const same = list.filter((e) => norm(e.path).endsWith(norm(model.path)));
+  const same = list.filter((e) => e.path && norm(e.path).endsWith(norm(model.path)));
   if (same.length < 2) return same[0] || null;
   const byCtx = same.filter((e) => e.ctx === model.ctx);
   return byCtx.length === 1 ? byCtx[0] : null; // cannot tell them apart: better unknown than wrong

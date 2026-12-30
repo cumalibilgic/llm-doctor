@@ -572,6 +572,26 @@ test('a llama-server that chooses its GPU layers itself is still seen', () => {
   assert.ok(f.some((x) => x.level === 'info' && /could not see how many layers/.test(x.title)));
 });
 
+test('a llama-server started with -hf says itself which file and context it uses', async () => {
+  const e = parseProcess('7 llama-server -hf org/model-GGUF:Q4_K_M -ngl 99');
+  assert.equal(e.path, undefined);
+  assert.equal(e.repo, 'org/model-GGUF:Q4_K_M');
+  assert.equal(engineFor([e], { path: 'a/m.gguf', ctx: 4096 }), null);
+
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url) => ({ ok: true, json: async () => (url.endsWith('/props')
+    ? { model_path: '/cache/model.gguf', default_generation_settings: { n_ctx: 8192 } }
+    : { status: 'ok' }) });
+  try {
+    const { standalone: [m] } = await classifyExtraEngines([{ ...e, name: e.repo }], [], false, { getProcessVram: () => 5 });
+    assert.equal(m.key, 'org/model-GGUF:Q4_K_M');
+    assert.equal(m.path, '/cache/model.gguf');
+    assert.equal(m.ctx, 8192);
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
 test('programs that only mention llama-server are not taken for one', () => {
   assert.equal(parseEngine('sh -c llama-server -m a.gguf'), null);
   assert.equal(parseEngine('grep llama-server -m 1'), null);
