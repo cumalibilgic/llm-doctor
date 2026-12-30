@@ -22,9 +22,12 @@ export function largestFittingCtx(estimate, maxCtx, budgetGB) {
 const normPath = (p) => (p || '').replace(/\\/g, '/').toLowerCase();
 /** Ollama runs llama-server too. Its models are already known from its own API, so they are not counted again. */
 const isOllamaPath = (p) => /\/blobs\/sha256-[0-9a-f]+$/.test(normPath(p));
-const isLmManagedPath = (p) => /(?:^|\/)(?:\.lmstudio|\.cache\/lm-studio)\//.test(normPath(p));
 
-/** Partition unmatched `llama-server` processes into standalone `llamacpp` servers vs LM Studio orphans. */
+/**
+ * Partition unmatched `llama-server` processes into standalone `llamacpp` servers vs LM Studio orphans.
+ * Only an engine LM Studio started itself can be its orphan: people also point their own llama-server at
+ * a model in LM Studio's folder, and `fix` stops orphans.
+ */
 export async function classifyExtraEngines(running, loadedLm, hasLmCli, { getProcessVram = processVramGB } = {}) {
   const matchedPids = new Set();
   for (const m of loadedLm) {
@@ -36,7 +39,7 @@ export async function classifyExtraEngines(running, loadedLm, hasLmCli, { getPro
   for (const e of running) {
     if (matchedPids.has(e.pid) || isOllamaPath(e.path)) continue;
     if (loadedLm.some((m) => m.path && normPath(e.path).endsWith(normPath(m.path)))) continue;
-    if (hasLmCli && isLmManagedPath(e.path)) {
+    if (hasLmCli && e.fromLmStudio) {
       orphans.push({ pid: e.pid, path: e.path, vramGB: getProcessVram(e.pid) });
       continue;
     }

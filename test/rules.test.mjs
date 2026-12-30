@@ -518,7 +518,7 @@ test('standalone llama-server parsing, classification, diagnostics, and bench ti
   };
   try {
     const running = [
-      { pid: 10, path: '/home/u/.lmstudio/models/orphan.gguf', name: 'orphan', share: { onGpu: 33, total: 33, percent: 100 } },
+      { pid: 10, path: '/home/u/.lmstudio/models/orphan.gguf', name: 'orphan', fromLmStudio: true, share: { onGpu: 33, total: 33, percent: 100 } },
       { pid: 20, path: '/models/qwen.gguf', name: 'qwen-local', port: 8081, sizeGB: 5, share: { onGpu: 33, total: 33, percent: 100 } },
     ];
     const classified = await classifyExtraEngines(running, [], true, { getProcessVram: () => 2.5 });
@@ -533,6 +533,25 @@ test('standalone llama-server parsing, classification, diagnostics, and bench ti
     assert.equal(b.tps, 48.5);
     assert.equal(b.ttft, 0.25);
     assert.equal(b.promptTps, 720);
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
+test('a llama-server of your own is not an orphan, even with a model from LM Studio\'s folder', async () => {
+  const model = 'C:\\Users\\Jane Doe\\.lmstudio\\models\\a\\m.gguf';
+  const backends = 'C:\\Users\\Jane Doe\\.lmstudio\\extensions\\backends\\cuda12';
+  const own = parseProcess(`1 C:\\llama.cpp\\llama-server.exe -m "${model}" -ngl 99`);
+  const quoted = parseProcess(`2 "${backends}\\llama-server.exe" --model "${model}" --n-gpu-layers 99`);
+  const unquoted = parseProcess(`3 ${backends}\\llama-server.exe --model "${model}" --n-gpu-layers 99`);
+  assert.deepEqual([own, quoted, unquoted].map((e) => !!e.fromLmStudio), [false, true, true]);
+
+  const real = globalThis.fetch;
+  globalThis.fetch = async () => ({ ok: true, json: async () => ({ status: 'ok' }) });
+  try {
+    const { standalone, orphans } = await classifyExtraEngines([own, quoted], [], true, { getProcessVram: () => 5 });
+    assert.equal(standalone.length, 1);
+    assert.deepEqual(orphans.map((o) => o.pid), [2]);
   } finally {
     globalThis.fetch = real;
   }

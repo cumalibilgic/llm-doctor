@@ -9,6 +9,12 @@ export function splitArgs(line) {
   return (line.match(/(?:"[^"]*"|[^\s"])+/g) || []).map((a) => a.replace(/"/g, ''));
 }
 
+/** LM Studio starts its own copy of llama-server, from this folder in its home. */
+const LMSTUDIO_ENGINE = /\/(?:\.lmstudio|\.cache\/lm-studio)\/extensions\/backends\//i;
+
+/** The program in a command line: everything before the first option, as its path may have spaces. */
+const programOf = (line) => line.split(/\s+-/)[0].replace(/"/g, '').replace(/\\/g, '/').trim();
+
 /** The load settings in one llama-server command line, or null when it has none. */
 export function parseEngine(line) {
   const args = splitArgs(line);
@@ -41,6 +47,7 @@ export function parseEngine(line) {
     gpuLayers: Number(layers),
     ctx: Number(value('--ctx-size', '-c')) || undefined,
     loadMode: value('--load-mode') || null,
+    ...(LMSTUDIO_ENGINE.test(programOf(line)) ? { fromLmStudio: true } : {}),
     locked: args.includes('--mlock') || /mlock/.test(value('--load-mode') || ''),
     ...(flashAttn !== undefined ? { flashAttn } : {}),
     ...(kvTypeK ? { kvTypeK } : {}),
