@@ -1,7 +1,7 @@
 // Gather a snapshot (the only part that touches the machine), then hand it to the rules.
 import { snapshotSystem, processVramGB } from './system.mjs';
 import { lmstudio, ollama, llamacpp } from './runtimes.mjs';
-import { enginesAsync, engineFor, gpuRatio, llamaServerUrl } from './engine.mjs';
+import { enginesAsync, engineFor, fileFacts, gpuRatio, llamaServerUrl } from './engine.mjs';
 import { ollamaTruncations } from './ollama-log.mjs';
 import { diagnose, vramBudgetGB, isSplit } from './rules.mjs';
 
@@ -22,10 +22,14 @@ export function largestFittingCtx(estimate, maxCtx, budgetGB) {
 const normPath = (p) => (p || '').replace(/\\/g, '/').toLowerCase();
 /** Ollama runs llama-server too. Its models are already known from its own API, so they are not counted again. */
 const isOllamaPath = (p) => /\/blobs\/sha256-[0-9a-f]+$/.test(normPath(p));
-const isLmManagedPath = (p) => /(?:^|\/)(?:\.lmstudio|\.cache\/lm-studio)\//.test(normPath(p));
 
-/** Partition unmatched `llama-server` processes into standalone `llamacpp` servers vs LM Studio orphans. */
-export async function classifyExtraEngines(running, loadedLm, hasLmCli, { getProcessVram = processVramGB } = {}) {
+/**
+ * Partition unmatched `llama-server` processes into standalone `llamacpp` servers vs LM Studio orphans.
+ * Only an engine LM Studio started itself can be its orphan: people also point their own llama-server at
+ * a model in LM Studio's folder, and `fix` stops orphans. For the same reason nothing is an orphan when
+ * LM Studio did not say what is loaded (`listed` is false).
+ */
+export async function classifyExtraEngines(running, loadedLm, hasLmCli, { getProcessVram = processVramGB, listed = true } = {}) {
   const matchedPids = new Set();
   for (const m of loadedLm) {
     const e = engineFor(running, m);
@@ -33,15 +37,20 @@ export async function classifyExtraEngines(running, loadedLm, hasLmCli, { getPro
   }
   const standalone = [];
   const orphans = [];
-  for (const e of running) {
+  for (let e of running) {
     if (matchedPids.has(e.pid) || isOllamaPath(e.path)) continue;
     if (loadedLm.some((m) => m.path && normPath(e.path).endsWith(normPath(m.path)))) continue;
-    if (hasLmCli && isLmManagedPath(e.path)) {
-      orphans.push({ pid: e.pid, path: e.path, vramGB: getProcessVram(e.pid) });
+    if (hasLmCli && e.fromLmStudio) {
+      if (listed) orphans.push({ pid: e.pid, path: e.path, vramGB: getProcessVram(e.pid) });
       continue;
     }
     const baseUrl = llamaServerUrl(e);
     if (await llamacpp.serverUp(baseUrl)) {
+      if (!e.path || !e.ctx) {
+        const props = await llamacpp.props(baseUrl);
+        if (!e.path && props.path) e = { ...e, path: props.path, ...fileFacts({ ...e, path: props.path }) };
+        if (!e.ctx && props.ctx) e = { ...e, ctx: props.ctx };
+      }
       const vram = getProcessVram(e.pid) ?? (e.share && e.sizeGB ? (e.sizeGB * e.share.percent) / 100 : e.sizeGB);
       standalone.push({
         runtime: 'llamacpp',
@@ -99,7 +108,7 @@ export async function snapshot() {
     });
   }
 
-  const { standalone, orphans: orphanEngines } = await classifyExtraEngines(running, loadedLm, runtimes.lmstudio.cli);
+  const { standalone, orphans: orphanEngines } = await classifyExtraEngines(running, loadedLm, runtimes.lmstudio.cli, { listed: lm.listed });
   if (standalone.length) {
     runtimes.llamacpp.server = true;
     models.push(...standalone);

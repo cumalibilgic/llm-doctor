@@ -106,6 +106,16 @@ const rules = [
     }));
   },
 
+  // Without -ngl, llama-server decides by itself how much goes to the GPU, and its command line does not say.
+  function llamacppUnknownSplit(s) {
+    return s.models.filter((m) => m.runtime === 'llamacpp' && !m.share).map((m) => ({
+      level: 'info',
+      title: `${m.key}: llm-doctor could not see how many layers are on the GPU`,
+      why: 'llama-server chose the number itself. If part of the model runs on the CPU, it is much slower than it could be.',
+      fix: ['Look for "offloaded ... layers to GPU" in its output, or restart it with -ngl all to put everything on the GPU.'],
+    }));
+  },
+
   function lmstudioFit(s) {
     if (!s.gpu) return;
     const out = [];

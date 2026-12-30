@@ -36,12 +36,12 @@ export const lmstudio = {
     return this.parseLoaded(run('lms', ['ps', '--json'], { timeout: 30_000 }));
   },
 
-  /** hasCli(), serverUp() and loaded() at the same time. */
+  /** hasCli(), serverUp() and loaded() at the same time. `listed` is false when the loaded models could not be read. */
   async status() {
     const [version, server, ps] = await Promise.all([
       runAsync('lms', ['version'], { timeout: 15_000 }), this.serverUp(), runAsync('lms', ['ps', '--json'], { timeout: 30_000 })]);
     const cli = version != null;
-    return { cli, server, loaded: cli ? this.parseLoaded(ps) : [] };
+    return { cli, server, listed: ps != null, loaded: cli ? this.parseLoaded(ps) : [] };
   },
 
   parseLoaded(out) {
@@ -233,6 +233,12 @@ export const llamacpp = {
     if (health && (health.status === 'ok' || health.status === 'no slot available')) return true;
     const models = await getJSON(`${baseUrl}/v1/models`, { timeout: 1500 });
     return Array.isArray(models?.data);
+  },
+
+  /** What the command line may leave out: the model file (with -hf) and the context length. */
+  async props(baseUrl) {
+    const props = await getJSON(`${baseUrl}/props`, { timeout: 1500 });
+    return { path: props?.model_path, ctx: props?.default_generation_settings?.n_ctx };
   },
 
   async bench(model, maxTokens = 256, prompt = BENCH_PROMPT) {

@@ -61,7 +61,6 @@ test('far over the VRAM is an error', () => {
 test('engine settings from a llama-server command line', () => {
   const e = parseEngine('"C:\\Program Files\\x\\llama-server.exe" --model "C:\\My Models\\a\\m.gguf" --ctx-size 8192 --n-gpu-layers 17 --load-mode mmap+mlock');
   assert.deepEqual(e, { path: 'C:\\My Models\\a\\m.gguf', gpuLayers: 17, ctx: 8192, loadMode: 'mmap+mlock', locked: true });
-  assert.equal(parseEngine('llama-server --model a.gguf --n-gpu-layers auto'), null);
 });
 
 test('layer count from a GGUF header, and the share on the GPU', () => {
@@ -518,7 +517,7 @@ test('standalone llama-server parsing, classification, diagnostics, and bench ti
   };
   try {
     const running = [
-      { pid: 10, path: '/home/u/.lmstudio/models/orphan.gguf', name: 'orphan', share: { onGpu: 33, total: 33, percent: 100 } },
+      { pid: 10, path: '/home/u/.lmstudio/models/orphan.gguf', name: 'orphan', fromLmStudio: true, share: { onGpu: 33, total: 33, percent: 100 } },
       { pid: 20, path: '/models/qwen.gguf', name: 'qwen-local', port: 8081, sizeGB: 5, share: { onGpu: 33, total: 33, percent: 100 } },
     ];
     const classified = await classifyExtraEngines(running, [], true, { getProcessVram: () => 2.5 });
@@ -536,6 +535,67 @@ test('standalone llama-server parsing, classification, diagnostics, and bench ti
   } finally {
     globalThis.fetch = real;
   }
+});
+
+test('a llama-server of your own is not an orphan, even with a model from LM Studio\'s folder', async () => {
+  const model = 'C:\\Users\\Jane Doe\\.lmstudio\\models\\a\\m.gguf';
+  const backends = 'C:\\Users\\Jane Doe\\.lmstudio\\extensions\\backends\\cuda12';
+  const own = parseProcess(`1 C:\\llama.cpp\\llama-server.exe -m "${model}" -ngl 99`);
+  const quoted = parseProcess(`2 "${backends}\\llama-server.exe" --model "${model}" --n-gpu-layers 99`);
+  const unquoted = parseProcess(`3 ${backends}\\llama-server.exe --model "${model}" --n-gpu-layers 99`);
+  assert.deepEqual([own, quoted, unquoted].map((e) => !!e.fromLmStudio), [false, true, true]);
+
+  const real = globalThis.fetch;
+  globalThis.fetch = async () => ({ ok: true, json: async () => ({ status: 'ok' }) });
+  try {
+    const { standalone, orphans } = await classifyExtraEngines([own, quoted], [], true, { getProcessVram: () => 5 });
+    assert.equal(standalone.length, 1);
+    assert.deepEqual(orphans.map((o) => o.pid), [2]);
+
+    // "lms ps" failed: the engine may well be serving a loaded model.
+    const unknown = await classifyExtraEngines([quoted], [], true, { getProcessVram: () => 5, listed: false });
+    assert.deepEqual(unknown, { standalone: [], orphans: [] });
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
+test('a llama-server that chooses its GPU layers itself is still seen', () => {
+  const layers = (args) => parseEngine(`llama-server -m a.gguf ${args}`).gpuLayers;
+  assert.equal(layers(''), null);
+  assert.equal(layers('-ngl auto'), null);
+  assert.equal(layers('-ngl 0'), 0);
+  assert.deepEqual(gpuShare(layers('-ngl all'), 32), { onGpu: 33, total: 33, percent: 100 });
+  assert.equal(gpuShare(null, 32), null);
+
+  const f = diagnose(base({ models: [{ runtime: 'llamacpp', key: 'a', ctx: 4096, share: null }] }));
+  assert.ok(f.some((x) => x.level === 'info' && /could not see how many layers/.test(x.title)));
+});
+
+test('a llama-server started with -hf says itself which file and context it uses', async () => {
+  const e = parseProcess('7 llama-server -hf org/model-GGUF:Q4_K_M -ngl 99');
+  assert.equal(e.path, undefined);
+  assert.equal(e.repo, 'org/model-GGUF:Q4_K_M');
+  assert.equal(engineFor([e], { path: 'a/m.gguf', ctx: 4096 }), null);
+
+  const real = globalThis.fetch;
+  globalThis.fetch = async (url) => ({ ok: true, json: async () => (url.endsWith('/props')
+    ? { model_path: '/cache/model.gguf', default_generation_settings: { n_ctx: 8192 } }
+    : { status: 'ok' }) });
+  try {
+    const { standalone: [m] } = await classifyExtraEngines([{ ...e, name: e.repo }], [], false, { getProcessVram: () => 5 });
+    assert.equal(m.key, 'org/model-GGUF:Q4_K_M');
+    assert.equal(m.path, '/cache/model.gguf');
+    assert.equal(m.ctx, 8192);
+  } finally {
+    globalThis.fetch = real;
+  }
+});
+
+test('programs that only mention llama-server are not taken for one', () => {
+  assert.equal(parseEngine('sh -c llama-server -m a.gguf'), null);
+  assert.equal(parseEngine('grep llama-server -m 1'), null);
+  assert.ok(parseEngine('/opt/llama.cpp/build/bin/llama-server -m a.gguf'));
 });
 
 test('layersInFile finds block_count past 1 MB (large tokenizer metadata)', async () => {

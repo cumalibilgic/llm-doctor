@@ -9,6 +9,15 @@ export function splitArgs(line) {
   return (line.match(/(?:"[^"]*"|[^\s"])+/g) || []).map((a) => a.replace(/"/g, ''));
 }
 
+/** LM Studio starts its own copy of llama-server, from this folder in its home. */
+const LMSTUDIO_ENGINE = /\/(?:\.lmstudio|\.cache\/lm-studio)\/extensions\/backends\//i;
+
+/** The program in a command line: everything before the first option, as its path may have spaces. */
+const programOf = (line) => line.split(/\s+-/)[0].replace(/"/g, '').replace(/\\/g, '/').trim();
+
+/** The value of -ngl. null when llama-server chooses by itself: with "auto", which is also its default. */
+const layerCount = (value) => (value === 'all' ? Infinity : /^\d+$/.test(value ?? '') ? Number(value) : null);
+
 /** The load settings in one llama-server command line, or null when it has none. */
 export function parseEngine(line) {
   const args = splitArgs(line);
@@ -22,7 +31,8 @@ export function parseEngine(line) {
   };
   const layers = value('--n-gpu-layers', '--gpu-layers', '-ngl');
   const path = value('--model', '-m');
-  if (!path || !/^\d+$/.test(layers ?? '')) return null;
+  const repo = value('--hf-repo', '-hf', '-hfr');
+  if ((!path && !repo) || !/(?:^|\/)llama-server(?:\.exe)?$/i.test(programOf(line))) return null;
   const faVal = value('--flash-attn', '-fa');
   const hasFa = args.includes('--flash-attn') || args.includes('-fa') || args.some((a) => /^(--flash-attn|-fa)=/.test(a));
   const flashAttn = hasFa
@@ -38,9 +48,11 @@ export function parseEngine(line) {
   const alias = value('--alias', '-a') || undefined;
   return {
     path,
-    gpuLayers: Number(layers),
+    ...(path ? {} : { repo }), // the file is in a cache; the server knows where
+    gpuLayers: layerCount(layers),
     ctx: Number(value('--ctx-size', '-c')) || undefined,
     loadMode: value('--load-mode') || null,
+    ...(LMSTUDIO_ENGINE.test(programOf(line)) ? { fromLmStudio: true } : {}),
     locked: args.includes('--mlock') || /mlock/.test(value('--load-mode') || ''),
     ...(flashAttn !== undefined ? { flashAttn } : {}),
     ...(kvTypeK ? { kvTypeK } : {}),
@@ -103,9 +115,9 @@ function uintInFile(path, name) {
   }
 }
 
-/** Add the output layer, which llama.cpp also offloads, and turn the counts into a percentage. */
+/** Add the output layer, which llama.cpp also offloads, and turn the counts into a percentage; null when either is unknown. */
 export function gpuShare(gpuLayers, blocks) {
-  if (!blocks) return null;
+  if (!blocks || gpuLayers === null) return null;
   const total = blocks + 1;
   const onGpu = Math.min(gpuLayers, total);
   return { onGpu, total, percent: Math.round((100 * onGpu) / total) };
@@ -146,22 +158,20 @@ export const enginesAsync = async () => parseEngines(await runAsync(...LIST_ENGI
 
 function parseEngines(out) {
   return (out || '').split(/\r?\n/).filter((l) => l.includes('llama-server')).map(parseProcess).filter(Boolean)
-    .map((e) => {
-      const sizeGB = fileSizeGB(e.path);
-      return {
-        ...e,
-        name: e.alias || basename(e.path).replace(/\.gguf$/i, ''),
-        ...(sizeGB ? { sizeGB } : {}),
-        share: gpuShare(e.gpuLayers, layersInFile(e.path)),
-      };
-    });
+    .map((e) => ({ ...e, name: e.alias || e.repo || basename(e.path).replace(/\.gguf$/i, ''), ...fileFacts(e) }));
+}
+
+/** What the model file adds to the command line: its size, and with that the share of layers on the GPU. */
+export function fileFacts({ path, gpuLayers }) {
+  const sizeGB = fileSizeGB(path);
+  return { ...(sizeGB ? { sizeGB } : {}), share: gpuShare(gpuLayers, layersInFile(path)) };
 }
 
 /** The engine serving this model: same file, and the same context when that file is loaded twice. */
 export function engineFor(list, model) {
   const norm = (p) => p.replace(/\\/g, '/').toLowerCase();
   if (!model.path) return null;
-  const same = list.filter((e) => norm(e.path).endsWith(norm(model.path)));
+  const same = list.filter((e) => e.path && norm(e.path).endsWith(norm(model.path)));
   if (same.length < 2) return same[0] || null;
   const byCtx = same.filter((e) => e.ctx === model.ctx);
   return byCtx.length === 1 ? byCtx[0] : null; // cannot tell them apart: better unknown than wrong
