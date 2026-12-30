@@ -1,7 +1,7 @@
 // Plan and apply safe, reversible runtime fixes discovered by doctor().
 import { createInterface } from 'node:readline/promises';
 import { lmstudio, ollama } from './runtimes.mjs';
-import { isSplit, vramBudgetGB, VRAM_USABLE } from './rules.mjs';
+import { isSplit, vramBudgetGB, FAR_OVER, VRAM_USABLE } from './rules.mjs';
 
 /** Build runnable fix actions from a system/model snapshot without side effects. */
 export function planFixes(snap) {
@@ -22,8 +22,10 @@ export function planFixes(snap) {
       const fitsAtCurrent = !snap.gpu || !m.est || m.est.gpuGB <= budget;
       const targetCtx = fitsAtCurrent ? m.ctx : m.fitCtx;
       const split = isSplit(m);
+      // A tight fit runs at full speed in short chats, so a shorter context is the user's choice, not a fix.
+      const farOver = !fitsAtCurrent && m.est.gpuGB > budget * FAR_OVER;
 
-      if ((split || !fitsAtCurrent) && targetCtx) {
+      if ((split || farOver) && targetCtx) {
         actions.push({
           kind: 'lms-reload',
           key: m.key,

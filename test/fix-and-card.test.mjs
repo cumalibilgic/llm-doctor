@@ -55,6 +55,14 @@ test('planFixes leaves a healthy model alone, whatever its number of parallel sl
   assert.deepEqual(planFixes(snapBase({ models: [m] })), []);
 });
 
+test('planFixes does not shorten the context of a model that is only a tight fit', () => {
+  // Measured: a 9B model with 4096 tokens of context, all of it on the GPU of an 8 GB card.
+  const model = (gpuGB) => ({ runtime: 'lmstudio', key: 'q', id: 'q', ctx: 4096, fitCtx: 2048, share: { onGpu: 33, total: 33, percent: 100 }, est: { gpuGB, totalGB: gpuGB }, heldGB: gpuGB });
+  const plan = (gpuGB) => planFixes(snapBase({ gpu: { ...snapBase().gpu, vramUsedGB: gpuGB }, models: [model(gpuGB)] }));
+  assert.deepEqual(plan(7.8), []);
+  assert.equal(plan(9.5)[0].ctx, 2048);
+});
+
 test('applyFixes respects confirmation, executes mocked runtimes, and captures failures', async () => {
   const calls = [];
   const actions = [
