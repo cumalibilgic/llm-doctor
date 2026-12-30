@@ -15,6 +15,9 @@ const LMSTUDIO_ENGINE = /\/(?:\.lmstudio|\.cache\/lm-studio)\/extensions\/backen
 /** The program in a command line: everything before the first option, as its path may have spaces. */
 const programOf = (line) => line.split(/\s+-/)[0].replace(/"/g, '').replace(/\\/g, '/').trim();
 
+/** The value of -ngl. null when llama-server chooses by itself: with "auto", which is also its default. */
+const layerCount = (value) => (value === 'all' ? Infinity : /^\d+$/.test(value ?? '') ? Number(value) : null);
+
 /** The load settings in one llama-server command line, or null when it has none. */
 export function parseEngine(line) {
   const args = splitArgs(line);
@@ -28,7 +31,7 @@ export function parseEngine(line) {
   };
   const layers = value('--n-gpu-layers', '--gpu-layers', '-ngl');
   const path = value('--model', '-m');
-  if (!path || !/^\d+$/.test(layers ?? '')) return null;
+  if (!path || !/(?:^|\/)llama-server(?:\.exe)?$/i.test(programOf(line))) return null;
   const faVal = value('--flash-attn', '-fa');
   const hasFa = args.includes('--flash-attn') || args.includes('-fa') || args.some((a) => /^(--flash-attn|-fa)=/.test(a));
   const flashAttn = hasFa
@@ -44,7 +47,7 @@ export function parseEngine(line) {
   const alias = value('--alias', '-a') || undefined;
   return {
     path,
-    gpuLayers: Number(layers),
+    gpuLayers: layerCount(layers),
     ctx: Number(value('--ctx-size', '-c')) || undefined,
     loadMode: value('--load-mode') || null,
     ...(LMSTUDIO_ENGINE.test(programOf(line)) ? { fromLmStudio: true } : {}),
@@ -110,9 +113,9 @@ function uintInFile(path, name) {
   }
 }
 
-/** Add the output layer, which llama.cpp also offloads, and turn the counts into a percentage. */
+/** Add the output layer, which llama.cpp also offloads, and turn the counts into a percentage; null when either is unknown. */
 export function gpuShare(gpuLayers, blocks) {
-  if (!blocks) return null;
+  if (!blocks || gpuLayers === null) return null;
   const total = blocks + 1;
   const onGpu = Math.min(gpuLayers, total);
   return { onGpu, total, percent: Math.round((100 * onGpu) / total) };

@@ -61,7 +61,6 @@ test('far over the VRAM is an error', () => {
 test('engine settings from a llama-server command line', () => {
   const e = parseEngine('"C:\\Program Files\\x\\llama-server.exe" --model "C:\\My Models\\a\\m.gguf" --ctx-size 8192 --n-gpu-layers 17 --load-mode mmap+mlock');
   assert.deepEqual(e, { path: 'C:\\My Models\\a\\m.gguf', gpuLayers: 17, ctx: 8192, loadMode: 'mmap+mlock', locked: true });
-  assert.equal(parseEngine('llama-server --model a.gguf --n-gpu-layers auto'), null);
 });
 
 test('layer count from a GGUF header, and the share on the GPU', () => {
@@ -559,6 +558,24 @@ test('a llama-server of your own is not an orphan, even with a model from LM Stu
   } finally {
     globalThis.fetch = real;
   }
+});
+
+test('a llama-server that chooses its GPU layers itself is still seen', () => {
+  const layers = (args) => parseEngine(`llama-server -m a.gguf ${args}`).gpuLayers;
+  assert.equal(layers(''), null);
+  assert.equal(layers('-ngl auto'), null);
+  assert.equal(layers('-ngl 0'), 0);
+  assert.deepEqual(gpuShare(layers('-ngl all'), 32), { onGpu: 33, total: 33, percent: 100 });
+  assert.equal(gpuShare(null, 32), null);
+
+  const f = diagnose(base({ models: [{ runtime: 'llamacpp', key: 'a', ctx: 4096, share: null }] }));
+  assert.ok(f.some((x) => x.level === 'info' && /could not see how many layers/.test(x.title)));
+});
+
+test('programs that only mention llama-server are not taken for one', () => {
+  assert.equal(parseEngine('sh -c llama-server -m a.gguf'), null);
+  assert.equal(parseEngine('grep llama-server -m 1'), null);
+  assert.ok(parseEngine('/opt/llama.cpp/build/bin/llama-server -m a.gguf'));
 });
 
 test('layersInFile finds block_count past 1 MB (large tokenizer metadata)', async () => {
