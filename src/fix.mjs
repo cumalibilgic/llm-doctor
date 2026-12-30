@@ -1,7 +1,8 @@
 // Plan and apply safe, reversible runtime fixes discovered by doctor().
 import { createInterface } from 'node:readline/promises';
 import { lmstudio, ollama } from './runtimes.mjs';
-import { isSplit, vramBudgetGB, VRAM_USABLE } from './rules.mjs';
+import { gpuRatio } from './engine.mjs';
+import { isSplit, vramBudgetGB, FAR_OVER, VRAM_USABLE } from './rules.mjs';
 
 /** Build runnable fix actions from a system/model snapshot without side effects. */
 export function planFixes(snap) {
@@ -22,14 +23,17 @@ export function planFixes(snap) {
       const fitsAtCurrent = !snap.gpu || !m.est || m.est.gpuGB <= budget;
       const targetCtx = fitsAtCurrent ? m.ctx : m.fitCtx;
       const split = isSplit(m);
+      // A tight fit runs at full speed in short chats, so a shorter context is the user's choice, not a fix.
+      const farOver = !fitsAtCurrent && m.est.gpuGB > budget * FAR_OVER;
 
-      if ((split || !fitsAtCurrent) && targetCtx) {
+      if ((split || farOver) && targetCtx) {
         actions.push({
           kind: 'lms-reload',
           key: m.key,
           id: m.id,
           ctx: targetCtx,
           gpu: 'max',
+          before: { ctx: m.ctx, gpu: gpuRatio(m.share) },
           ...(m.parallel ? { parallel: m.parallel } : {}), // keep the user's own setting
           reason: split
             ? `Put all layers of ${m.key} on the GPU (${targetCtx} ctx)`
@@ -65,6 +69,19 @@ async function promptConfirm(question) {
   }
 }
 
+/** Load the model with its new settings. If that fails, load it the way it was, so that the user is not left without it. */
+function reloadLmstudio(lms, { key, id = key, ctx, gpu, parallel, before }) {
+  try {
+    lms.load(key, { ctx, gpu, id, parallel });
+  } catch (e) {
+    if (!before) throw e;
+    try { lms.load(key, { ...before, id, parallel }); } catch {
+      throw new Error(`${e.message}\nIt could not be loaded with its old settings either, so it is not loaded now.`);
+    }
+    throw new Error(`${e.message}\nIt is loaded with its old settings again.`);
+  }
+}
+
 /** Execute planned actions, prompting per action unless `yes` is true. */
 export async function applyFixes(actions, {
   yes = false,
@@ -87,7 +104,7 @@ export async function applyFixes(actions, {
         kill(a.pid);
       } else if (a.kind === 'lms-reload') {
         if (a.id) lms.unload(a.id);
-        lms.load(a.key, { ctx: a.ctx, gpu: a.gpu, id: a.id || a.key, parallel: a.parallel });
+        reloadLmstudio(lms, a);
       } else if (a.kind === 'ollama-reload') {
         await ol.unload(a.id || a.key);
         await ol.load(a.key, { ctx: a.ctx });

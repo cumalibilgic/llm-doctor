@@ -55,6 +55,14 @@ test('planFixes leaves a healthy model alone, whatever its number of parallel sl
   assert.deepEqual(planFixes(snapBase({ models: [m] })), []);
 });
 
+test('planFixes does not shorten the context of a model that is only a tight fit', () => {
+  // Measured: a 9B model with 4096 tokens of context, all of it on the GPU of an 8 GB card.
+  const model = (gpuGB) => ({ runtime: 'lmstudio', key: 'q', id: 'q', ctx: 4096, fitCtx: 2048, share: { onGpu: 33, total: 33, percent: 100 }, est: { gpuGB, totalGB: gpuGB }, heldGB: gpuGB });
+  const plan = (gpuGB) => planFixes(snapBase({ gpu: { ...snapBase().gpu, vramUsedGB: gpuGB }, models: [model(gpuGB)] }));
+  assert.deepEqual(plan(7.8), []);
+  assert.equal(plan(9.5)[0].ctx, 2048);
+});
+
 test('applyFixes respects confirmation, executes mocked runtimes, and captures failures', async () => {
   const calls = [];
   const actions = [
@@ -87,6 +95,24 @@ test('applyFixes respects confirmation, executes mocked runtimes, and captures f
     ['lms.load', 'qwen', { ctx: 8192, gpu: 'max', id: 'qwen', parallel: 1 }],
     ['ol.unload', 'llama'],
   ]);
+});
+
+test('applyFixes loads the model the way it was when the new settings fail', async () => {
+  const model = { runtime: 'lmstudio', key: 'q', id: 'mine', ctx: 8192, parallel: 2, share: { onGpu: 17, total: 33, percent: 52 }, est: { gpuGB: 5, totalGB: 5 }, heldGB: 3 };
+  const actions = planFixes(snapBase({ models: [model] }));
+  const run = async (load) => {
+    const loads = [];
+    const [r] = await applyFixes(actions, { yes: true, lms: { unload: () => {}, load: (key, o) => { loads.push(o); load(o); } } });
+    return { r, loads };
+  };
+
+  const once = await run((o) => { if (o.gpu === 'max') throw new Error('out of memory'); });
+  assert.equal(once.r.status, 'failed');
+  assert.match(once.r.error, /out of memory\n.*old settings again/);
+  assert.deepEqual(once.loads[1], { ctx: 8192, gpu: '0.515', id: 'mine', parallel: 2 });
+
+  const never = await run(() => { throw new Error('out of memory'); });
+  assert.match(never.r.error, /not loaded now/);
 });
 
 test('formatBenchCard renders both terminal box and Markdown table', () => {
