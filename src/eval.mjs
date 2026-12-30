@@ -27,8 +27,10 @@ export const DEFAULT_EVAL_PROMPTS = [
   },
   {
     name: 'code',
-    prompt: 'Write a JavaScript function named isPalindrome(s) that returns true if string s reads the same forwards and backwards and false otherwise. Code only.',
-    expect: /function\s+isPalindrome|const\s+isPalindrome/i,
+    // Asks for a result, not for code: checking code means running it, and a model's code is not to be trusted.
+    // sort() compares numbers as text, so the answer that looks right (1-9-10) is wrong.
+    prompt: 'What does this JavaScript print? console.log([10, 9, 1].sort().join("-")) Reply with only the output.',
+    expect: /^\W*1-10-9\W*$/,
   },
   {
     name: 'constraints',

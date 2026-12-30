@@ -13,7 +13,10 @@ test('checkExpect validates RegExp, regex strings, substrings, and built-in chec
   assert.equal(checkExpect('{"language":"JavaScript","year":1995}', DEFAULT_EVAL_PROMPTS[1].expect), true);
   assert.equal(checkExpect('```json\n{"language":"JavaScript","year":1995}\n```', DEFAULT_EVAL_PROMPTS[1].expect), true);
   assert.equal(checkExpect('not json', DEFAULT_EVAL_PROMPTS[1].expect), false);
-  assert.equal(checkExpect('function isPalindrome(s) { return true; }', DEFAULT_EVAL_PROMPTS[2].expect), true);
+  assert.equal(checkExpect('```\n1-10-9\n```', DEFAULT_EVAL_PROMPTS[2].expect), true);
+  assert.equal(checkExpect('"1-10-9"', DEFAULT_EVAL_PROMPTS[2].expect), true);
+  assert.equal(checkExpect('1-9-10', DEFAULT_EVAL_PROMPTS[2].expect), false);
+  assert.equal(checkExpect('10-9-1', DEFAULT_EVAL_PROMPTS[2].expect), false);
   assert.equal(checkExpect('11, 13, 17', DEFAULT_EVAL_PROMPTS[3].expect), true);
   assert.equal(checkExpect('11, 12, 17', DEFAULT_EVAL_PROMPTS[3].expect), false);
   assert.equal(checkExpect('Hello World', '/hello/i'), true);
