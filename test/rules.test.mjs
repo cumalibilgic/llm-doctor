@@ -552,6 +552,10 @@ test('a llama-server of your own is not an orphan, even with a model from LM Stu
     const { standalone, orphans } = await classifyExtraEngines([own, quoted], [], true, { getProcessVram: () => 5 });
     assert.equal(standalone.length, 1);
     assert.deepEqual(orphans.map((o) => o.pid), [2]);
+
+    // "lms ps" failed: the engine may well be serving a loaded model.
+    const unknown = await classifyExtraEngines([quoted], [], true, { getProcessVram: () => 5, listed: false });
+    assert.deepEqual(unknown, { standalone: [], orphans: [] });
   } finally {
     globalThis.fetch = real;
   }

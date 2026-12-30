@@ -26,9 +26,10 @@ const isOllamaPath = (p) => /\/blobs\/sha256-[0-9a-f]+$/.test(normPath(p));
 /**
  * Partition unmatched `llama-server` processes into standalone `llamacpp` servers vs LM Studio orphans.
  * Only an engine LM Studio started itself can be its orphan: people also point their own llama-server at
- * a model in LM Studio's folder, and `fix` stops orphans.
+ * a model in LM Studio's folder, and `fix` stops orphans. For the same reason nothing is an orphan when
+ * LM Studio did not say what is loaded (`listed` is false).
  */
-export async function classifyExtraEngines(running, loadedLm, hasLmCli, { getProcessVram = processVramGB } = {}) {
+export async function classifyExtraEngines(running, loadedLm, hasLmCli, { getProcessVram = processVramGB, listed = true } = {}) {
   const matchedPids = new Set();
   for (const m of loadedLm) {
     const e = engineFor(running, m);
@@ -40,7 +41,7 @@ export async function classifyExtraEngines(running, loadedLm, hasLmCli, { getPro
     if (matchedPids.has(e.pid) || isOllamaPath(e.path)) continue;
     if (loadedLm.some((m) => m.path && normPath(e.path).endsWith(normPath(m.path)))) continue;
     if (hasLmCli && e.fromLmStudio) {
-      orphans.push({ pid: e.pid, path: e.path, vramGB: getProcessVram(e.pid) });
+      if (listed) orphans.push({ pid: e.pid, path: e.path, vramGB: getProcessVram(e.pid) });
       continue;
     }
     const baseUrl = llamaServerUrl(e);
@@ -102,7 +103,7 @@ export async function snapshot() {
     });
   }
 
-  const { standalone, orphans: orphanEngines } = await classifyExtraEngines(running, loadedLm, runtimes.lmstudio.cli);
+  const { standalone, orphans: orphanEngines } = await classifyExtraEngines(running, loadedLm, runtimes.lmstudio.cli, { listed: lm.listed });
   if (standalone.length) {
     runtimes.llamacpp.server = true;
     models.push(...standalone);

@@ -36,12 +36,12 @@ export const lmstudio = {
     return this.parseLoaded(run('lms', ['ps', '--json'], { timeout: 30_000 }));
   },
 
-  /** hasCli(), serverUp() and loaded() at the same time. */
+  /** hasCli(), serverUp() and loaded() at the same time. `listed` is false when the loaded models could not be read. */
   async status() {
     const [version, server, ps] = await Promise.all([
       runAsync('lms', ['version'], { timeout: 15_000 }), this.serverUp(), runAsync('lms', ['ps', '--json'], { timeout: 30_000 })]);
     const cli = version != null;
-    return { cli, server, loaded: cli ? this.parseLoaded(ps) : [] };
+    return { cli, server, listed: ps != null, loaded: cli ? this.parseLoaded(ps) : [] };
   },
 
   parseLoaded(out) {
