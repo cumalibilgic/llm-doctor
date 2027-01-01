@@ -46,3 +46,24 @@ jobs:
           cat report.json
           test "$code" -eq 1
           node -e "const r = JSON.parse(require('fs').readFileSync('report.json', 'utf8')); if (r.findings[0].title !== 'No local LLM runtime found' || !(r.snap.ram.totalGB > 0) || !r.snap.processes.length) process.exit(1)"
+
+  coverage:
+    name: Coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      # Code that talks to a GPU or a runtime cannot run here, so the limit only catches a clear drop.
+      - name: Measure which lines the tests run
+        shell: bash
+        run: |
+          node --test --experimental-test-coverage --test-coverage-include='src/**' --test-coverage-lines=70 \
+            --test-reporter=spec --test-reporter-destination=coverage.txt || code=$?
+          { echo '```'; sed -n '/start of coverage report/,/end of coverage report/p' coverage.txt; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          tail -n 40 coverage.txt
+          exit "${code:-0}"

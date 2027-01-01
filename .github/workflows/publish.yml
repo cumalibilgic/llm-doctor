@@ -1,0 +1,35 @@
+name: Publish
+
+# Publishing a GitHub release puts that version on npm.
+on:
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  npm:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write # npm trusted publishing: no token is stored, and the package says which commit it came from
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - name: The tag and package.json must name the same version
+        env:
+          TAG: ${{ github.event.release.tag_name }}
+        run: test "$TAG" = "v$(node -p "require('./package.json').version")"
+      - name: Stop when this version is already on npm
+        run: |
+          if npm view "local-llm-doctor@$(node -p "require('./package.json').version")" version 2>/dev/null | grep -q .; then
+            echo "::error::This version is already on npm."; exit 1
+          fi
+      - run: npm publish --provenance --access public # runs the tests first (prepublishOnly)
