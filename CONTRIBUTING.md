@@ -35,6 +35,8 @@ The tests need no GPU and no runtime. CI runs them on Windows, Linux and macOS.
 | `src/fix.mjs`, `src/tune.mjs`, `src/eval.mjs`, `src/watch.mjs` | The commands with the same name; `bench` is in `tune.mjs` |
 | `src/speed.mjs` | Says whether a speed is normal for a graphics card |
 | `src/card.mjs` | Cards to share |
+| `src/text.mjs` | What is printed about the machine, the findings and the speed |
+| `src/report.mjs` | The report for an issue, without the names of other programs |
 
 ### Adding a check
 
