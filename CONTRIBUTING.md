@@ -4,9 +4,9 @@ Thank you for helping. Issues and pull requests are welcome in English or Turkis
 
 ## The most useful thing: a report from your machine
 
-llm-doctor has been tried on few machines so far. Run it with your model loaded and
+llm-doctor has been tried on few machines so far. Load your model, run `npx local-llm-doctor@latest report` and
 [tell me what it said](https://github.com/cumalibilgic/llm-doctor/issues/new?template=report.yml), also when it was right.
-Read the output before you post it: it lists your models, and may name the programs using the most RAM.
+Read the output before you post it: it lists your models. The names of your other programs are left out.
 
 ## Working on the code
 

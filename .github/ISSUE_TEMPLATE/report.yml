@@ -24,9 +24,10 @@ body:
     attributes:
       label: Output / Çıktı
       description: |
-        Load your model as usual, run `npx local-llm-doctor`, and paste what it prints.
-        Read it first: it shows your model names, and may name the programs using the most RAM.
-        / Modelini her zamanki gibi aç, komutu çalıştır ve çıkan yazıyı yapıştır. Önce bir göz at: model ve program adları görünebilir.
+        Load your model as usual, run `npx local-llm-doctor@latest report`, and paste what it prints. Add `--bench` to include the speed.
+        Read it first: it shows your model names. The names of your other programs are left out.
+        / Modelini her zamanki gibi aç, komutu çalıştır ve çıkan yazıyı yapıştır. Hızı da eklemek için sonuna `--bench` yaz.
+        Önce bir göz at: model adların görünür, diğer programlarının adları görünmez.
       render: text
     validations:
       required: true

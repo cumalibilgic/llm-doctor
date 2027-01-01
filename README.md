@@ -140,7 +140,8 @@ Next: the memory of any graphics card on Windows ([#4](https://github.com/cumali
 
 `npm test` runs the tests; they need no GPU and no runtime, and CI runs them on Windows, Linux and macOS.
 
-The most useful contribution right now is the output of `llm-doctor` (or `--json`) from your machine, in an
-issue. Read it before you post it: it lists your models and the names of the programs using the most RAM.
+The most useful contribution right now is the output of `llm-doctor report` from your machine, in an
+[issue](https://github.com/cumalibilgic/llm-doctor/issues/new?template=report.yml). Read it before you post it: it lists your models.
+See [CONTRIBUTING.md](CONTRIBUTING.md) for the rest.
 
 MIT licensed.
