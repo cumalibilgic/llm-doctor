@@ -38,6 +38,21 @@ Machine
 1 problem(s), 0 warning(s).
 ```
 
+## Install
+
+Needs Node.js 20 or newer.
+
+```
+npx local-llm-doctor              # run without installing
+npm install -g local-llm-doctor   # or install it, then run "llm-doctor"
+```
+
+The npm package is called `local-llm-doctor`: `llm-doctor` on npm is a different project.
+Without installing, put `npx local-llm-doctor` where this page says `llm-doctor`, for example `npx local-llm-doctor bench`.
+
+LM Studio: the `lms` command must be on your PATH (run `lms bootstrap` once if it is not), and
+`bench` and `tune` need its server: `lms server start`. Ollama: just have it running.
+
 ## Is my speed normal?
 
 `llm-doctor bench` measures your loaded model and compares it with what your graphics card usually reaches with a model of that size:
@@ -68,27 +83,6 @@ When a prompt does not fit in the context, Ollama shortens it and answers as if 
 Measured with Ollama 0.40.24 and its default context of 4096 tokens on an 8 GB card. In long chats Ollama can also drop old messages without
 logging it, and llm-doctor cannot see that.
 
-## Why
-
-The same model on the same laptop (RTX 4070, 8 GB) ran at **42 tokens/s** or at **13 tokens/s**.
-The only difference was how much of the model was on the GPU: all of it, or half. That setting is
-easy to miss once the model is loaded. Very long contexts, other programs holding VRAM, and Windows
-moving GPU memory into system RAM can slow a model down too.
-
-Tools like [whichllm](https://github.com/Andyyyy64/whichllm), [llmfit](https://github.com/AlexsJones/llmfit), and
-[llm-checker](https://github.com/signerless/llm-checker) answer *"which model will fit?"* before you download.
-**llm-doctor** is `brew doctor` for local LLMs — it answers *"why is the model I am running slow, and what do I change?"*, by inspecting your live engine and hardware.
-
-| Capability | Pre-download pickers (`whichllm` / `llmfit` / `llm-checker`) | `llm-doctor` |
-|---|---|---|
-| Suggests models before downloading | Yes | No |
-| Says whether the speed you measure is normal for your GPU | No | **Yes** |
-| Finds prompts that Ollama silently cut off | No | **Yes** |
-| Inspects live `llama-server` layers, Flash Attention, KV cache & parallel slots | No | **Yes** |
-| Detects Windows NVIDIA sysmem fallback, battery throttling, & orphan VRAM leaks | No | **Yes** |
-| Applies safe fixes automatically (`fix`) & monitors live (`watch`) | No | **Yes** |
-| Empirically tunes context (`tune`), benchmarks GPU load (`bench`), & compares quants (`eval`) | Partial | **Yes** |
-
 ## Commands
 
 | Command | What it does |
@@ -110,74 +104,36 @@ Run `llm-doctor bench --card=svg`, `llm-doctor eval modelA modelB --card=svg`, o
 <p align="center">
   <img src="https://raw.githubusercontent.com/cumalibilgic/llm-doctor/main/docs/before-after-card.svg" width="700" alt="Real measured llm-doctor fix --bench --card=svg card showing 15.6 tok/s to 38.5 tok/s (2.47x speedup) on RTX 4070 Laptop GPU">
 </p>
-<p align="center">
-  <img src="https://raw.githubusercontent.com/cumalibilgic/llm-doctor/main/docs/bench-card.svg" width="700" alt="Sample llm-doctor bench SVG card on RTX 4070 Laptop GPU showing decode, prefill, TTFT, clock, power, and temperature">
-</p>
 
-## What it checks
+## Why
 
-- LM Studio and standalone `llama-server` (`llama.cpp`) models with only part of their layers on the GPU, read from the running engine
-- A model that does not fit in VRAM at its context length, or only just, and a context that would
-- Flash Attention disabled, KV cache left on CPU, or unquantized `f16` KV cache on tight/long contexts
-- LM Studio parallel slots that do not share one KV cache (Unified KV Cache turned off)
-- Unloaded orphan `llama-server` processes still holding VRAM
-- Ollama models split between the GPU and the CPU, on any GPU
-- Prompts that Ollama cut off because they did not fit in the context, which it only mentions in its log
-- Windows "sysmem fallback": GPU memory spilling into shared system RAM
-- A laptop running on battery (Windows, macOS, Linux), where the GPU gets less power
-- Other programs holding VRAM
-- Low free RAM (using `vm_stat` on macOS and `MemAvailable` on Linux), with the programs using the most
-- A runtime keeping a copy of a GPU model in RAM
-- Very long contexts that cost memory and speed
-- No GPU: what to expect on the CPU
+The same model on the same laptop (RTX 4070, 8 GB) ran at **42 tokens/s** or at **13 tokens/s**.
+The only difference was how much of the model was on the GPU: all of it, or half. That setting is
+easy to miss once the model is loaded. Very long contexts, other programs holding VRAM, and Windows
+moving GPU memory into system RAM can slow a model down too.
 
-## Two things worth trying in LM Studio
+Tools like [whichllm](https://github.com/Andyyyy64/whichllm), [llmfit](https://github.com/AlexsJones/llmfit), and
+[llm-checker](https://github.com/signerless/llm-checker) answer *"which model will fit?"* before you download.
+**llm-doctor** is `brew doctor` for local LLMs — it answers *"why is the model I am running slow, and what do I change?"*, by inspecting your live engine and hardware.
 
-Measured with a 9B model (Q4_K_M, 8K context) fully on the GPU of an RTX 4070 laptop, LM Studio 0.4.31:
-
-| Change | RAM used by the model | Speed |
+| Capability | Pre-download pickers (`whichllm` / `llmfit` / `llm-checker`) | `llm-doctor` |
 |---|---|---|
-| Turn off both "Keep Model in Memory" and "Try mmap()" | 6.2 GB → 1.1–1.5 GB | the same, 43 tokens/s |
-| Close the LM Studio window while another app uses the model | not compared | 39–40 → 43 tokens/s |
+| Suggests models before downloading | Yes | No |
+| Says whether the speed you measure is normal for your GPU | No | **Yes** |
+| Finds prompts that Ollama silently cut off | No | **Yes** |
+| Inspects live `llama-server` layers, Flash Attention, KV cache & parallel slots | No | **Yes** |
+| Detects Windows NVIDIA sysmem fallback, battery throttling, & orphan VRAM leaks | No | **Yes** |
+| Applies safe fixes automatically (`fix`) & monitors live (`watch`) | No | **Yes** |
+| Empirically tunes context (`tune`), benchmarks GPU load (`bench`), & compares quants (`eval`) | Partial | **Yes** |
 
-Not measured: models that do not fit on the GPU, where these memory settings may matter more.
+## More
 
-## Install
+- [What it checks](docs/checks.md)
+- [Status and limits](docs/limits.md): what it was tried on, and where it can be wrong
+- [Two things worth trying in LM Studio](docs/lm-studio.md): less RAM, and a bit more speed
+- [Changelog](CHANGELOG.md)
 
-Needs Node.js 20 or newer.
-
-```
-npx local-llm-doctor              # run without installing
-npm install -g local-llm-doctor   # or install it, then run "llm-doctor"
-```
-
-The npm package is called `local-llm-doctor`: `llm-doctor` on npm is a different project.
-Without installing, put `npx local-llm-doctor` where this page says `llm-doctor`, for example `npx local-llm-doctor bench`.
-
-LM Studio: the `lms` command must be on your PATH (run `lms bootstrap` once if it is not), and
-`bench` and `tune` need its server: `lms server start`. Ollama: just have it running.
-
-## Status and limits
-
-This is an early version (see [CHANGELOG.md](CHANGELOG.md)). Be aware:
-
-- Primary hardware testing so far: Windows 11 (RTX 4070 Laptop, RTX 4050 Laptop, AMD RX 6550M) with LM Studio, Ollama, and standalone `llama-server`.
-- Apple Silicon (Metal wired limit + `vm_stat`) and Linux AMD GPUs (`sysfs` / `rocm-smi`) are supported; Intel and Windows AMD/Intel discrete VRAM limits are tracked in [#4](https://github.com/cumalibilgic/llm-doctor/pull/4).
-- `tune` tries context lengths only. In Ollama it cannot restore a GPU share you set by hand; it says so when that happens.
-- `bench` uses a short prompt. With long texts a model is slower, most of all when part of it runs on the CPU.
-- Fit checks use LM Studio's own memory estimate, which tends to be cautious. A "tight fit" can run at
-  full speed in short chats. On the test laptop, 32K of context did, but with long texts its speed
-  was uneven. `tune` measures with about 3,000 tokens, so it does not show that slowdown.
-- The GPU share is read from the `llama-server` process. When that is not possible, llm-doctor
-  says so instead of calling the model fine.
-
-## Roadmap
-
-- v0.2: Linux and macOS memory, AMD & Apple Silicon GPUs, standalone `llama-server`, interactive `fix`, live `watch`, and `--card` (`md` & `svg`) — implemented
-- v0.3: `llm-doctor eval` side-by-side speed, memory, and answer quality comparison — implemented
-- v0.4: before/after comparison cards (`fix --bench --card=svg`), "is my speed normal?" in `bench`, and faster checks — implemented
-- v0.5: warning for prompts that Ollama cut off — implemented
-- Next: Windows any-GPU VRAM ([#4](https://github.com/cumalibilgic/llm-doctor/pull/4))
+Next: the memory of any graphics card on Windows ([#4](https://github.com/cumalibilgic/llm-doctor/pull/4)).
 
 ## Contributing
 
