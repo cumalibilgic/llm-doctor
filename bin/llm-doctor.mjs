@@ -7,7 +7,8 @@ import { planFixes, applyFixes } from '../src/fix.mjs';
 import { formatBenchCard, formatBenchSvg, formatEvalSvg, pairBenchResults, formatBeforeAfterCard, formatBeforeAfterSvg } from '../src/card.mjs';
 import { evaluateModels, loadEvalPrompts, formatEvalReport, DEFAULT_EVAL_PROMPTS } from '../src/eval.mjs';
 import { watch } from '../src/watch.mjs';
-import { speedLine } from '../src/speed.mjs';
+import { systemText, findingsText, benchText } from '../src/text.mjs';
+import { buildReport, formatReport, REPORT_URL } from '../src/report.mjs';
 import { gb, parseCliArgs } from '../src/util.mjs';
 
 const require = createRequire(import.meta.url);
@@ -16,7 +17,7 @@ const { version } = require('../package.json');
 const color = process.stdout.isTTY && !process.env.NO_COLOR;
 const c = (code) => (s) => (color ? `\x1b[${code}m${s}\x1b[0m` : s);
 const red = c(31), yellow = c(33), green = c(32), cyan = c(36), dim = c(2), bold = c(1);
-const ICON = { error: red('✖'), warn: yellow('▲'), info: cyan('ℹ'), ok: green('✔') };
+const paint = { red, yellow, green, cyan, dim, bold };
 
 const HELP = `llm-doctor: find out why your local LLM is slow, and fix it
 
@@ -28,6 +29,7 @@ Usage:
   llm-doctor tune [model] --ctx 4096,8192   try only these context lengths
   llm-doctor eval <a> <b> compare two models or quantizations side by side
   llm-doctor watch        monitor VRAM, RAM, GPU temp/clock, and loaded models live
+  llm-doctor report       print a report to paste in an issue, without the names of your other programs
 
 Options:
   --prompts <file>  custom prompts (.json or .txt) for eval
@@ -36,7 +38,7 @@ Options:
   --card[=md|svg]   print a shareable card (terminal box, Markdown, or SVG file)
   --out <file>      output path when using --card=svg (default: llm-doctor-card.svg)
   --interval <sec>  refresh interval in seconds for watch (default: 2)
-  --bench           measure before and after speed in fix
+  --bench           measure before and after speed in fix, or add the speed to a report
   --yes, -y         apply fixes without prompting
   --json            machine-readable output
   --version         show version
@@ -59,41 +61,8 @@ async function examine() {
   try { return await doctor(); } finally { if (show) process.stderr.write('\r\x1b[K'); }
 }
 
-function printSystem(s) {
-  const g = s.gpu
-    ? s.gpu.unified
-      ? `${s.gpu.name}, ${gb(s.gpu.vramUsedGB)} wired / ${gb(s.gpu.vramTotalGB)} Metal limit`
-      : `${s.gpu.name}, ${gb(s.gpu.vramUsedGB)} of ${gb(s.gpu.vramTotalGB)} VRAM in use`
-    : 'no supported GPU found';
-  console.log(bold('Machine'));
-  console.log(`  RAM  ${gb(s.ram.totalGB - s.ram.freeGB)} of ${gb(s.ram.totalGB)} in use`);
-  console.log(`  GPU  ${g}`);
-  for (const extra of (s.gpus || []).filter((x) => x !== s.gpu && x.name !== s.gpu?.name)) {
-    console.log(`       ${extra.name}, ${gb(extra.vramUsedGB)} of ${gb(extra.vramTotalGB)} VRAM in use`);
-  }
-  const rt = [s.runtimes.lmstudio.cli && `LM Studio${s.runtimes.lmstudio.server ? '' : ' (server off)'}`,
-    s.runtimes.ollama.server && 'Ollama',
-    s.runtimes.llamacpp?.server && 'llama-server'].filter(Boolean);
-  console.log(`  Runtimes  ${rt.join(', ') || 'none found'}`);
-  for (const m of s.models) {
-    const where = m.runtime === 'ollama' ? `, ${m.gpuPercent}% on GPU` : `${m.share ? `, ${m.share.onGpu}/${m.share.total} layers on GPU` : ''}`;
-    console.log(`  Loaded  ${m.key} ${dim(`(${m.quant || '?'}, ${m.ctx ?? '?'} ctx${where})`)}`);
-  }
-  console.log();
-}
-
-function printFindings(findings, modelCount) {
-  for (const f of findings) {
-    console.log(`${ICON[f.level]} ${bold(f.title)}`);
-    if (f.why) console.log(`  ${f.why}`);
-    for (const x of f.fix || []) console.log(`  ${green('→')} ${x}`);
-    console.log();
-  }
-  const n = (l) => findings.filter((f) => f.level === l).length;
-  if (!modelCount && !n('error')) console.log('No loaded model was checked.');
-  else if (!n('error') && !n('warn')) console.log(green('Nothing is slowing your local LLM down that llm-doctor can see.'));
-  else console.log(`${n('error')} problem(s), ${n('warn')} warning(s).`);
-}
+const printSystem = (s) => console.log(`${systemText(s, paint)}\n`);
+const printFindings = (findings, modelCount) => console.log(findingsText(findings, modelCount, paint));
 
 try {
   if (parsed.flags.has('--version') || parsed.flags.has('-v')) {
@@ -168,20 +137,7 @@ try {
       } else {
         console.log(formatBenchCard(snap, res, { format: fmt }));
       }
-    } else for (const r of res) {
-      console.log(`${bold(r.model)} ${dim(`(${r.runtime}, ${r.ctx ?? '?'} ctx)`)}`);
-      const promptNote = r.promptTps ? `, prompt ${Math.round(r.promptTps)} tokens/s` : '';
-      console.log(`  ${bold(r.tps.toFixed(1))} tokens/s ${dim(`(${r.tpsMin.toFixed(1)}–${r.tpsMax.toFixed(1)} over 3 runs)`)}, first token after ${r.ttft.toFixed(2)} s${promptNote}`);
-      const g = r.gpuLoad;
-      const parts = g ? [g.clockMHz && `${Math.round(g.clockMHz)} MHz`,
-        g.powerW && `${Math.round(g.powerW)} W${g.limitW ? ` of at most ${Math.round(g.limitW)} W` : ''}`,
-        g.tempC != null && `${Math.round(g.tempC)} °C${g.tempC >= 85 ? ' (hot: may throttle)' : ''}`].filter(Boolean) : [];
-      if (parts.length) console.log(dim(`  GPU while measuring: ${parts.join(', ')}${r.onBattery ? ' (on battery)' : ''}`));
-      if (r.speed) {
-        console.log(`  ${ICON[r.speed.verdict === 'normal' ? 'ok' : 'warn']} ${speedLine(r.speed)}.`);
-        for (const x of r.speed.reasons) console.log(`    ${green('→')} ${x}`);
-      }
-    }
+    } else for (const r of res) console.log(benchText(r, paint));
   } else if (cmd === 'tune') {
     const hasCtx = Object.hasOwn(values, '--ctx');
     const res = await tune({ model, contexts: hasCtx ? parseContexts(values['--ctx']) : undefined, log });
@@ -222,6 +178,16 @@ try {
     const sec = Object.hasOwn(values, '--interval') ? Number(values['--interval']) : 2;
     if (!Number.isFinite(sec) || sec <= 0) throw new Error('--interval must be a positive number of seconds.');
     await watch({ intervalSec: sec });
+  } else if (cmd === 'report') {
+    const { snap } = await examine();
+    let results = null, benchError = null;
+    if (parsed.flags.has('--bench')) {
+      // Progress goes to stderr, so that "llm-doctor report > report.txt" holds only the report.
+      try { results = await bench({ log: json ? () => {} : (s) => console.error(dim(s)) }); } catch (e) { benchError = e.message; }
+    }
+    const report = buildReport({ version, snap, bench: results, benchError });
+    console.log(json ? JSON.stringify(report, null, 2) : formatReport(report));
+    if (!json) console.error(`\n${dim(`Read it first: it names your models. Then paste it here: ${REPORT_URL}`)}`);
   } else {
     console.error(`Unknown command "${cmd}".\n\n${HELP}`);
     process.exitCode = 2;
