@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.6.0
+
+### Added
+- `llm-doctor report` prints a report to paste in an issue: the usual output with the versions, without the names of your other programs. `--bench` adds the measured speed.
+- The SVG bench card says whether the speed is normal for the graphics card, as the other cards already did.
+- Cards show `npx local-llm-doctor`, so that whoever sees one can try it.
+- A contributing guide, a security policy and a code of conduct.
+
+### Changed
+- The README is shorter. The list of checks, the limits and the LM Studio tips are in `docs/`.
+- New versions are published to npm from GitHub, with provenance: npm shows which commit a version was built from.
+
+### Fixed
+- Without `nvidia-smi`, stopping the GPU monitor right after it failed to start could stop other processes too, with Node 20 on Linux.
+
 ## 0.5.1
 
 ### Added
