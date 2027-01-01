@@ -37,7 +37,26 @@ export function vramBudgetGB(snap, model) {
   return snap.gpu.vramTotalGB * (isSplit(model) ? VRAM_USABLE_FREE : VRAM_USABLE) - otherVramGB(snap);
 }
 
+/** The next power of two that holds a prompt and leaves room for the answer. */
+export const contextFor = (prompt) => 2 ** Math.ceil(Math.log2(prompt + 1024));
+
 const ramIsLow = ({ ram: { totalGB, freeGB } }) => freeGB / totalGB < RAM_LOW_FRACTION || freeGB < 1.5;
+
+/** Advice to unload other loaded models that are occupying significant VRAM. */
+function otherLoadedModelsFix(s, current) {
+  const others = (s.models || []).filter((x) => x !== current).map((x) => ({
+    model: x,
+    vram: x.runtime === 'ollama' ? (x.vramGB || 0) : (x.heldGB ?? x.est?.gpuGB ?? 0),
+  })).filter((x) => x.vram >= 0.5);
+  if (!others.length) return [];
+  const total = others.reduce((sum, x) => sum + x.vram, 0);
+  const cmds = others.map(({ model: x }) => x.runtime === 'ollama'
+    ? `ollama stop ${x.key}`
+    : x.runtime === 'lmstudio'
+    ? `lms unload ${x.id || x.key}`
+    : x.key);
+  return [`Unload other loaded model(s) holding ${gb(total)} of VRAM: ${cmds.join(', ')}`];
+}
 
 const rules = [
   function noRuntime(s) {
@@ -70,7 +89,7 @@ const rules = [
           ? [`Put all of it on the GPU: lms load ${m.key} -c ${ctx} --gpu max`,
             'In the LM Studio app: set GPU Offload to the maximum in the model\'s load settings.',
             ...(s.gpu ? [] : ['If it does not fit: use a shorter context, a smaller quantization or a smaller model.'])]
-          : ['All of it does not seem to fit in VRAM: pick a smaller quantization or a smaller model.', 'To be sure, measure it: llm-doctor tune'],
+          : ['All of it does not seem to fit in VRAM: pick a smaller quantization or a smaller model.', 'To be sure, measure it: llm-doctor tune', ...otherLoadedModelsFix(s, m)],
       };
     });
   },
@@ -87,6 +106,16 @@ const rules = [
     }));
   },
 
+  // Without -ngl, llama-server decides by itself how much goes to the GPU, and its command line does not say.
+  function llamacppUnknownSplit(s) {
+    return s.models.filter((m) => m.runtime === 'llamacpp' && !m.share).map((m) => ({
+      level: 'info',
+      title: `${m.key}: llm-doctor could not see how many layers are on the GPU`,
+      why: 'llama-server chose the number itself. If part of the model runs on the CPU, it is much slower than it could be.',
+      fix: ['Look for "offloaded ... layers to GPU" in its output, or restart it with -ngl all to put everything on the GPU.'],
+    }));
+  },
+
   function lmstudioFit(s) {
     if (!s.gpu) return;
     const out = [];
@@ -100,6 +129,7 @@ const rules = [
         const fix = m.fitCtx
           ? [`${far ? 'Load' : 'If you use long texts, load'} it with a context that fits: lms load ${m.key} -c ${m.fitCtx} --gpu max`]
           : ['Even a small context does not fit: pick a smaller quantization or a smaller model.'];
+        fix.push(...otherLoadedModelsFix(s, m));
         fix.push('Or free VRAM: close games and browsers with hardware acceleration, or unload other models.');
         out.push({ level: far ? 'error' : 'warn',
           title: `${m.key} ${far ? 'does not fit' : 'is a tight fit'} in VRAM at ${m.ctx} tokens of context`,
@@ -143,9 +173,28 @@ const rules = [
           : m.sizeGB <= room
           ? [`There is room for all of it now (about ${gb(room)}). Load it again: ollama stop ${m.key}, then use it as usual.`,
             'If it happens again, look for a num_gpu setting in your app or Modelfile and remove it.']
-          : smaller,
+          : [...smaller, ...otherLoadedModelsFix(s, m)],
       };
     });
+  },
+
+  // Measured with Ollama 0.40: of 7260 tokens in a 4096-token context the model got 2050, with a normal reply.
+  function ollamaCutPrompts(s) {
+    const t = s.truncations;
+    if (!t) return;
+    const needed = contextFor(t.prompt);
+    const loaded = s.models.filter((m) => m.runtime === 'ollama');
+    const fixed = loaded.length > 0 && loaded.every((m) => m.ctx >= needed);
+    return {
+      level: fixed ? 'info' : 'warn',
+      title: `Ollama cut off ${t.count === 1 ? 'a prompt' : `${t.count} prompts`} in the last 24 hours`,
+      why: `${t.count === 1 ? 'It' : 'The longest'} had ${t.prompt} tokens, and the model only saw ${t.kept} of them. Ollama does this when a prompt does not fit in the context, and tells neither you nor your app: the model just seems to forget or ignore things.`,
+      fix: fixed
+        ? [`The context loaded now is long enough for that prompt, so there is nothing to change.`]
+        : [`Use a context of at least ${needed} tokens: the context length slider in the Ollama app's settings, or OLLAMA_CONTEXT_LENGTH=${needed} and a restart of Ollama.`,
+          'Apps that use the OpenAI-compatible address (/v1) cannot set it themselves, so it has to be set in Ollama.',
+          'A longer context needs more VRAM. To see what it costs: llm-doctor tune <model>'],
+    };
   },
 
   function battery(s) {
@@ -202,19 +251,15 @@ const rules = [
         'Measured with a 9B model fully on the GPU: 6.2 GB of RAM before, 1.5 GB after, at the same speed.'] : [] };
   },
 
+  // With a unified KV cache (LM Studio's default) the slots share one pool, so more of them cost next to
+  // nothing: 1 and 4 slots of a 9B model at 32K held 4.77 and 4.84 GB of VRAM. Only speak up when it is off.
   function parallelSlots(s) {
-    return s.models.filter((m) => m.runtime === 'lmstudio' && m.parallel > 1).map((m) => {
-      const over = !!(s.gpu && m.est && m.est.gpuGB > vramBudgetGB(s, m));
-      return {
-        level: over ? 'warn' : 'info',
-        title: `${m.key} reserves KV cache for ${m.parallel} parallel slots`,
-        why: `Each parallel slot reserves its own context memory up front, multiplying KV cache VRAM by ${m.parallel}.`,
-        fix: [
-          ...(m.ctx ? [`Set parallel slots to 1 if you run one chat at a time: lms load ${m.key} -c ${m.ctx} --parallel 1 --gpu max`] : []),
-          'In the LM Studio app: lower Max Concurrent Predictions (Parallel) to 1 in the model\'s load settings.',
-        ],
-      };
-    });
+    return s.models.filter((m) => m.runtime === 'lmstudio' && m.parallel > 1 && m.kvUnified === false).map((m) => ({
+      level: 'info',
+      title: `${m.key} does not share its context memory between its ${m.parallel} parallel slots`,
+      why: 'Unified KV Cache is off, so each slot gets its own fixed part of the memory, used or not.',
+      fix: ['In the LM Studio app: turn on "Unified KV Cache" in the model\'s load settings, or set Max Concurrent Predictions to 1 if you run one chat at a time.'],
+    }));
   },
 
   function orphanEngine(s) {

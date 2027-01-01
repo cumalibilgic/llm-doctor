@@ -1,6 +1,6 @@
 // Adapters for the local runtimes. Each one answers: is it running, what is loaded and how,
 // and how fast does it generate.
-import { run, runOrThrow, getJSON, parseNum } from './util.mjs';
+import { run, runAsync, runOrThrow, getJSON, parseNum } from './util.mjs';
 
 export const BENCH_PROMPT = 'Explain how a hash map works, step by step, with a short JavaScript example.';
 
@@ -19,19 +19,32 @@ export function longPrompt(tokens, salt = Date.now()) {
 
 export const lmstudio = {
   name: 'LM Studio',
-  base: process.env.LMSTUDIO_URL || 'http://localhost:1234',
+  base: process.env.LMSTUDIO_URL || 'http://127.0.0.1:1234',
 
   hasCli() {
     return run('lms', ['version'], { timeout: 15_000 }) != null;
   },
 
   async serverUp() {
-    return (await getJSON(`${this.base}/api/v0/models`)) != null;
+    if ((await getJSON(`${this.base}/api/v0/models`, { timeout: 5000 })) != null) return true;
+    await new Promise((r) => setTimeout(r, 200));
+    return (await getJSON(`${this.base}/api/v0/models`, { timeout: 5000 })) != null;
   },
 
   /** Loaded models with their load settings, from `lms ps --json`. */
   loaded() {
-    const out = run('lms', ['ps', '--json'], { timeout: 30_000 });
+    return this.parseLoaded(run('lms', ['ps', '--json'], { timeout: 30_000 }));
+  },
+
+  /** hasCli(), serverUp() and loaded() at the same time. `listed` is false when the loaded models could not be read. */
+  async status() {
+    const [version, server, ps] = await Promise.all([
+      runAsync('lms', ['version'], { timeout: 15_000 }), this.serverUp(), runAsync('lms', ['ps', '--json'], { timeout: 30_000 })]);
+    const cli = version != null;
+    return { cli, server, listed: ps != null, loaded: cli ? this.parseLoaded(ps) : [] };
+  },
+
+  parseLoaded(out) {
     if (!out) return [];
     let list;
     try { list = JSON.parse(out.slice(out.indexOf('['))); } catch { return []; }
@@ -128,6 +141,11 @@ export const ollama = {
     return (await getJSON(`${this.base}/api/version`)) != null;
   },
 
+  /** Whether the server is on this machine, so that its log is too. */
+  isLocal() {
+    return ['127.0.0.1', 'localhost', '[::1]'].includes(new URL(this.base).hostname);
+  },
+
   /** `size_vram` below `size` means part of the model runs on the CPU. */
   async loaded() {
     const ps = await getJSON(`${this.base}/api/ps`);
@@ -147,6 +165,14 @@ export const ollama = {
   /** Downloaded models. */
   async downloaded() {
     return ((await getJSON(`${this.base}/api/tags`))?.models || []).map((m) => ({ key: m.name, sizeGB: m.size / 2 ** 30 }));
+  },
+
+  /** What the speed depends on: the size of the weights on disk, and whether each token reads all of them. */
+  async weights(key) {
+    const info = (await getJSON(`${this.base}/api/show`, { method: 'POST', body: { model: key }, timeout: 30_000 }))?.model_info;
+    const weightsGB = (await this.downloaded()).find((m) => m.key === key)?.sizeGB;
+    if (!info || !weightsGB) return {};
+    return { weightsGB, moe: info[`${info['general.architecture']}.expert_count`] > 0 };
   },
 
   /** The longest context the model was made for, or undefined. */
@@ -207,6 +233,12 @@ export const llamacpp = {
     if (health && (health.status === 'ok' || health.status === 'no slot available')) return true;
     const models = await getJSON(`${baseUrl}/v1/models`, { timeout: 1500 });
     return Array.isArray(models?.data);
+  },
+
+  /** What the command line may leave out: the model file (with -hf) and the context length. */
+  async props(baseUrl) {
+    const props = await getJSON(`${baseUrl}/props`, { timeout: 1500 });
+    return { path: props?.model_path, ctx: props?.default_generation_settings?.n_ctx };
   },
 
   async bench(model, maxTokens = 256, prompt = BENCH_PROMPT) {

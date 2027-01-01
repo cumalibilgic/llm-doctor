@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { planFixes, applyFixes } from '../src/fix.mjs';
-import { formatBenchCard } from '../src/card.mjs';
+import { formatBenchCard, pairBenchResults, formatBeforeAfterCard, formatBeforeAfterSvg } from '../src/card.mjs';
 import { parseCliArgs } from '../src/util.mjs';
 
 const snapBase = (over = {}) => ({
@@ -15,7 +15,7 @@ const snapBase = (over = {}) => ({
   ...over,
 });
 
-test('planFixes creates safe actions for split LM Studio, parallel slots, Ollama room, and orphans', () => {
+test('planFixes creates safe actions for split LM Studio, Ollama room, and orphans', () => {
   const snap = snapBase({
     orphanEngines: [{ pid: 4321, path: 'old.gguf', vramGB: 2.1 }],
     models: [
@@ -45,8 +45,22 @@ test('planFixes creates safe actions for split LM Studio, parallel slots, Ollama
   assert.equal(actions.length, 3);
   assert.equal(actions[0].kind, 'kill-orphan');
   assert.equal(actions[1].kind, 'lms-reload');
-  assert.match(actions[1].command, /lms load qwen3\.5-9b -c 8192 --parallel 1 --gpu max/);
+  assert.match(actions[1].command, /lms load qwen3\.5-9b -c 8192 --parallel 4 --gpu max/);
+  assert.equal(actions[1].parallel, 4);
   assert.equal(actions[2].kind, 'ollama-reload');
+});
+
+test('planFixes leaves a healthy model alone, whatever its number of parallel slots', () => {
+  const m = { runtime: 'lmstudio', key: 'q', id: 'q', ctx: 8192, parallel: 4, share: { onGpu: 33, total: 33, percent: 100 }, est: { gpuGB: 5, totalGB: 5 }, heldGB: 5 };
+  assert.deepEqual(planFixes(snapBase({ models: [m] })), []);
+});
+
+test('planFixes does not shorten the context of a model that is only a tight fit', () => {
+  // Measured: a 9B model with 4096 tokens of context, all of it on the GPU of an 8 GB card.
+  const model = (gpuGB) => ({ runtime: 'lmstudio', key: 'q', id: 'q', ctx: 4096, fitCtx: 2048, share: { onGpu: 33, total: 33, percent: 100 }, est: { gpuGB, totalGB: gpuGB }, heldGB: gpuGB });
+  const plan = (gpuGB) => planFixes(snapBase({ gpu: { ...snapBase().gpu, vramUsedGB: gpuGB }, models: [model(gpuGB)] }));
+  assert.deepEqual(plan(7.8), []);
+  assert.equal(plan(9.5)[0].ctx, 2048);
 });
 
 test('applyFixes respects confirmation, executes mocked runtimes, and captures failures', async () => {
@@ -81,6 +95,24 @@ test('applyFixes respects confirmation, executes mocked runtimes, and captures f
     ['lms.load', 'qwen', { ctx: 8192, gpu: 'max', id: 'qwen', parallel: 1 }],
     ['ol.unload', 'llama'],
   ]);
+});
+
+test('applyFixes loads the model the way it was when the new settings fail', async () => {
+  const model = { runtime: 'lmstudio', key: 'q', id: 'mine', ctx: 8192, parallel: 2, share: { onGpu: 17, total: 33, percent: 52 }, est: { gpuGB: 5, totalGB: 5 }, heldGB: 3 };
+  const actions = planFixes(snapBase({ models: [model] }));
+  const run = async (load) => {
+    const loads = [];
+    const [r] = await applyFixes(actions, { yes: true, lms: { unload: () => {}, load: (key, o) => { loads.push(o); load(o); } } });
+    return { r, loads };
+  };
+
+  const once = await run((o) => { if (o.gpu === 'max') throw new Error('out of memory'); });
+  assert.equal(once.r.status, 'failed');
+  assert.match(once.r.error, /out of memory\n.*old settings again/);
+  assert.deepEqual(once.loads[1], { ctx: 8192, gpu: '0.515', id: 'mine', parallel: 2 });
+
+  const never = await run(() => { throw new Error('out of memory'); });
+  assert.match(never.r.error, /not loaded now/);
 });
 
 test('formatBenchCard renders both terminal box and Markdown table', () => {
@@ -122,4 +154,30 @@ test('CLI arg parser handles optional --card and --card=md', () => {
 
   const c = parseCliArgs(['bench', '--json=yes'], { flags: ['--json'], optionalValueFlags: ['--card'] });
   assert.equal(c.unknown, '--json=yes');
+});
+
+test('pairBenchResults and before/after formatters compute speedup and render cards', () => {
+  const beforeSnap = snapBase({ models: [{ runtime: 'lmstudio', key: 'qwen3.5-9b', share: { onGpu: 17, total: 33, percent: 52 } }] });
+  const afterSnap = snapBase({ models: [{ runtime: 'lmstudio', key: 'qwen3.5-9b', share: { onGpu: 33, total: 33, percent: 100 } }] });
+  const beforeBench = [{ runtime: 'LM Studio', model: 'qwen3.5-9b', ctx: 4096, tps: 15.0 }];
+  const afterBench = [{ runtime: 'LM Studio', model: 'qwen3.5-9b', ctx: 4096, tps: 42.0 }];
+
+  const pairs = pairBenchResults(beforeSnap, beforeBench, afterSnap, afterBench);
+  assert.equal(pairs.length, 1);
+  assert.equal(pairs[0].speedup, 2.8);
+  assert.equal(pairs[0].beforeShare, '17/33 GPU layers');
+  assert.equal(pairs[0].afterShare, '33/33 GPU layers');
+
+  const text = formatBeforeAfterCard(pairs, afterSnap, { format: 'text' });
+  assert.match(text, /15\.0 → 42\.0 tok\/s \(2\.80×\)/);
+  assert.match(text, /17\/33 GPU layers → 33\/33 GPU layers/);
+
+  const md = formatBeforeAfterCard(pairs, afterSnap, { format: 'md' });
+  assert.match(md, /\| Model \| Before \| After \| Speedup \|/);
+  assert.match(md, /\*\*2\.80×\*\*/);
+
+  const svg = formatBeforeAfterSvg(pairs, afterSnap);
+  assert.match(svg, /llm-doctor fix · before → after/);
+  assert.match(svg, /2\.80×/);
+  assert.match(svg, /<\/svg>$/);
 });
