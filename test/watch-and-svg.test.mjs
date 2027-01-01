@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { formatBenchSvg, formatEvalSvg } from '../src/card.mjs';
+import { formatBenchCard, formatBenchSvg, formatEvalSvg, formatBeforeAfterCard, formatBeforeAfterSvg } from '../src/card.mjs';
 import { formatWatchFrame } from '../src/watch.mjs';
 
 test('formatBenchSvg produces valid dark SVG and escapes XML characters', () => {
@@ -66,4 +66,24 @@ test('formatWatchFrame renders RAM/VRAM bars, loaded models, and active alerts',
   assert.match(frame, /17\/33 GPU layers/);
   assert.match(frame, /✖ qwen-9b: only 17 of 33 layers/);
   assert.doesNotMatch(frame, /Some info message/);
+});
+
+test('every shared card says how to run llm-doctor', () => {
+  const snap = { ram: { totalGB: 16 }, gpu: { name: 'RTX 4070', vramTotalGB: 8 }, models: [] };
+  const bench = [{ runtime: 'Ollama', model: 'm', ctx: 4096, tps: 40, tpsMin: 39, tpsMax: 41, ttft: 0.2 }];
+  const pairs = [{ model: 'm', beforeTps: 13, afterTps: 42, speedup: 3.23 }];
+  const cards = [
+    formatBenchCard(snap, bench), formatBenchCard(snap, bench, { format: 'md' }), formatBenchSvg(snap, bench),
+    formatBeforeAfterCard(pairs, snap, { format: 'md' }), formatBeforeAfterSvg(pairs, snap),
+    formatEvalSvg({ ctx: 4096, prompts: ['a'], results: [] }),
+  ];
+  for (const card of cards) assert.match(card, /npx local-llm-doctor/);
+});
+
+test('the SVG bench card says whether the speed is normal, only when that is known', () => {
+  const snap = { ram: { totalGB: 16 }, gpu: null, models: [] };
+  const card = (speed) => formatBenchSvg(snap, [{ runtime: 'Ollama', model: 'm', ctx: 4096, tps: 16, tpsMin: 15, tpsMax: 17, ttft: 0.2, speed }]);
+  assert.match(card({ verdict: 'normal', ratio: 1.02, usualTps: 34 }), /normal for this GPU/);
+  assert.match(card({ verdict: 'slow', ratio: 0.48, usualTps: 34 }), /48% of the usual speed/);
+  assert.doesNotMatch(card(undefined), /usual speed|normal for/);
 });

@@ -8,5 +8,6 @@
   <text x="42" y="134" fill="#f85149" font-size="13">Before: 15.6 tok/s (4096 ctx · 17/33 GPU layers)</text>
   <text x="42" y="151" fill="#3fb950" font-size="13">After:  38.5 tok/s (4096 ctx · 33/33 GPU layers)</text>
   <text x="718" y="132" text-anchor="end" fill="#3fb950" font-size="24" font-weight="700">2.47×</text>
+  <text x="24" y="192" fill="#8b949e" font-size="11" font-family="ui-monospace, Consolas, monospace">npx local-llm-doctor</text>
   <text x="736" y="192" text-anchor="end" fill="#6e7681" font-size="11">github.com/cumalibilgic/llm-doctor</text>
 </svg>

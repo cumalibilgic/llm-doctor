@@ -2,6 +2,11 @@
 import { gb } from './util.mjs';
 import { speedLine } from './speed.mjs';
 
+/** On every card, so that whoever sees one can try it too. */
+const TRY_IT = 'npx local-llm-doctor';
+const REPO = 'github.com/cumalibilgic/llm-doctor';
+const MD_FOOTER = `Measured with [\`${TRY_IT}\`](https://${REPO})`;
+
 function gpuSummary(snap) {
   if (!snap?.gpu) return 'CPU / unsupported GPU';
   return snap.gpu.unified
@@ -50,6 +55,7 @@ export function formatBenchCard(snap, results, { format = 'text' } = {}) {
       lines.push(`| ${r.model} | ${r.runtime} | ${r.ctx ?? '?'} | ${share} | ${decode} | ${prefill} | ${ttft} | ${load} |`);
     }
     for (const r of results.filter((x) => x.speed)) lines.push('', `**${r.model}:** ${speedLine(r.speed)}.`);
+    lines.push('', MD_FOOTER);
     return lines.join('\n');
   }
 
@@ -73,6 +79,8 @@ export function formatBenchCard(snap, results, { format = 'text' } = {}) {
     pad('llm-doctor benchmark'),
     `├${bar}┤`,
     ...rows.map(pad),
+    `├${bar}┤`,
+    pad(TRY_IT),
     `└${bar}┘`,
   ].join('\n');
 }
@@ -82,6 +90,9 @@ const esc = (s) => String(s ?? '')
   .replace(/</g, '&lt;')
   .replace(/>/g, '&gt;')
   .replace(/"/g, '&quot;');
+
+const svgFooter = (width, height) => `  <text x="24" y="${height - 12}" fill="#8b949e" font-size="11" font-family="ui-monospace, Consolas, monospace">${TRY_IT}</text>
+  <text x="${width - 24}" y="${height - 12}" text-anchor="end" fill="#6e7681" font-size="11">${REPO}</text>`;
 
 /** Render a dark-mode shareable SVG card from benchmark results. */
 export function formatBenchSvg(snap, results) {
@@ -98,13 +109,18 @@ export function formatBenchSvg(snap, results) {
     const meta = [r.runtime, `${r.ctx ?? '?'} ctx`, share].filter(Boolean).join(' · ');
     const prefill = r.promptTps ? `Prompt ${Math.round(r.promptTps)} tok/s · ` : '';
     const load = gpuLoadLine(r) || 'AC';
+    const normal = r.speed?.verdict === 'normal';
+    const verdict = r.speed
+      ? `
+  <text x="${width - 42}" y="${y + 68}" text-anchor="end" fill="${normal ? '#3fb950' : '#d29922'}" font-size="11.5">${normal ? 'normal for this GPU' : `${Math.round(100 * r.speed.ratio)}% of the usual speed`}</text>`
+      : '';
     return `
   <rect x="24" y="${y}" width="${width - 48}" height="${rowH - 12}" rx="10" fill="#161b22" stroke="#30363d"/>
   <text x="42" y="${y + 27}" fill="#f0f6fc" font-size="16" font-weight="600">${esc(r.model)}</text>
   <text x="42" y="${y + 48}" fill="#8b949e" font-size="12.5">${esc(meta)}</text>
   <text x="42" y="${y + 66}" fill="#79c0ff" font-size="12">${esc(`${prefill}TTFT ${r.ttft.toFixed(2)} s · ${load}`)}</text>
   <text x="${width - 42}" y="${y + 36}" text-anchor="end" fill="#3fb950" font-size="24" font-weight="700">${r.tps.toFixed(1)} <tspan font-size="13" fill="#8b949e">tok/s</tspan></text>
-  <text x="${width - 42}" y="${y + 56}" text-anchor="end" fill="#8b949e" font-size="11.5">${esc(`${r.tpsMin.toFixed(1)}–${r.tpsMax.toFixed(1)} range`)}</text>`;
+  <text x="${width - 42}" y="${y + 52}" text-anchor="end" fill="#8b949e" font-size="11.5">${esc(`${r.tpsMin.toFixed(1)}–${r.tpsMax.toFixed(1)} range`)}</text>${verdict}`;
   }).join('');
 
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" font-family="ui-sans-serif, -apple-system, Segoe UI, Roboto, Helvetica, Arial, sans-serif">
@@ -112,7 +128,7 @@ export function formatBenchSvg(snap, results) {
   <text x="24" y="38" fill="#f0f6fc" font-size="20" font-weight="700">llm-doctor benchmark</text>
   <text x="24" y="62" fill="#8b949e" font-size="13">${esc(hardware)}</text>
   <line x1="24" y1="76" x2="${width - 24}" y2="76" stroke="#21262d"/>${rows}
-  <text x="${width - 24}" y="${height - 12}" text-anchor="end" fill="#6e7681" font-size="11">github.com/cumalibilgic/llm-doctor</text>
+${svgFooter(width, height)}
 </svg>`;
 }
 
@@ -144,7 +160,7 @@ export function formatEvalSvg(report) {
   <text x="24" y="38" fill="#f0f6fc" font-size="20" font-weight="700">llm-doctor eval</text>
   <text x="24" y="62" fill="#8b949e" font-size="13">${esc(`${report.prompts.length} prompt(s) · ${report.ctx} ctx`)}</text>
   <line x1="24" y1="76" x2="${width - 24}" y2="76" stroke="#21262d"/>${rows}
-  <text x="${width - 24}" y="${height - 12}" text-anchor="end" fill="#6e7681" font-size="11">github.com/cumalibilgic/llm-doctor</text>
+${svgFooter(width, height)}
 </svg>`;
 }
 
@@ -188,6 +204,7 @@ export function formatBeforeAfterCard(pairs, snap, { format = 'text' } = {}) {
       const gain = p.speedup ? `${p.speedup.toFixed(2)}×` : '-';
       lines.push(`| ${p.model} | ${bStr} | ${aStr} | **${gain}** |`);
     }
+    lines.push('', MD_FOOTER);
     return lines.join('\n');
   }
 
@@ -229,6 +246,6 @@ export function formatBeforeAfterSvg(pairs, snap) {
   <text x="24" y="38" fill="#f0f6fc" font-size="20" font-weight="700">llm-doctor fix · before → after</text>
   <text x="24" y="62" fill="#8b949e" font-size="13">${esc(hardware)}</text>
   <line x1="24" y1="76" x2="${width - 24}" y2="76" stroke="#21262d"/>${rows}
-  <text x="${width - 24}" y="${height - 12}" text-anchor="end" fill="#6e7681" font-size="11">github.com/cumalibilgic/llm-doctor</text>
+${svgFooter(width, height)}
 </svg>`;
 }
