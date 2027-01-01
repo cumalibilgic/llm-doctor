@@ -213,7 +213,8 @@ export function watchGpu() {
   let text = '';
   p.on('error', () => {}); // no nvidia-smi: there is nothing to watch
   p.stdout.on('data', (d) => { text += d; });
-  return () => { p.kill(); return parseGpuSamples(text); };
+  // Without a pid it never started. Killing it anyway made Node 20 on Linux stop everything around it.
+  return () => { if (p.pid) p.kill(); return parseGpuSamples(text); };
 }
 
 export function parseSharedGpu(out) {

@@ -138,8 +138,9 @@ export function chooseModel(wanted, { lmstudio: lm, ollama: ol }) {
 /**
  * Load the model at each context length, measure it with a ~3,000-token prompt, and recommend one.
  * Whatever the runtime had loaded before is loaded again afterwards.
+ * `machine` is what tune asks about the computer itself; tests answer for it.
  */
-export async function tune({ model, contexts, log = () => {} } = {}) {
+export async function tune({ model, contexts, log = () => {}, machine = { gpu: readGpu, engines, onBattery } } = {}) {
   const runtimes = {
     lmstudio: lmstudio.hasCli() ? { loaded: lmstudio.loaded(), downloaded: lmstudio.downloaded() } : null,
     ollama: (await ollama.serverUp()) ? { loaded: await ollama.loaded(), downloaded: await ollama.downloaded() } : null,
@@ -148,11 +149,11 @@ export async function tune({ model, contexts, log = () => {} } = {}) {
   const { runtime, key } = chooseModel(model, runtimes);
   const [name, other] = runtime === 'ollama' ? ['Ollama', runtimes.lmstudio] : ['LM Studio', runtimes.ollama];
   if (other?.loaded.length) log(`${runtime === 'ollama' ? 'LM Studio' : 'Ollama'} has ${other.loaded[0].key} loaded as well. If this one does not fit, unload that one and try again.`);
-  if (onBattery()) log(ON_BATTERY);
+  if (machine.onBattery()) log(ON_BATTERY);
   const { loaded, downloaded } = runtimes[runtime];
   const results = runtime === 'ollama'
     ? await tuneOllama({ key, contexts, before: loaded, log })
-    : await tuneLmstudio({ key, contexts, before: loaded, info: downloaded.find((m) => m.key === key), log });
+    : await tuneLmstudio({ key, contexts, before: loaded, info: downloaded.find((m) => m.key === key), log, machine });
   results.sort((a, b) => a.ctx - b.ctx);
   const best = pickBest(results);
   return { runtime: name, key, depth: TUNE_DEPTH, results, best, command: best && runtime === 'lmstudio' ? `lms load ${key} -c ${best.ctx} --gpu max` : null };
@@ -215,16 +216,16 @@ async function tuneOllama({ key, contexts, before, log }) {
   return results;
 }
 
-async function tuneLmstudio({ key, contexts, before: loaded, info, log }) {
+async function tuneLmstudio({ key, contexts, before: loaded, info, log, machine }) {
   if (!(await lmstudio.serverUp())) throw new Error(SERVER_OFF);
-  const running = engines();
+  const running = machine.engines();
   const before = loaded.map((m) => ({ ...m, share: engineFor(running, m)?.share }));
   const ladder = ladderFor(key, contexts, info?.maxCtx);
   const results = [];
   const sig = watchInterrupt(log);
   try {
     for (const m of before) lmstudio.unload(m.id);
-    const budget = tuneBudgetGB(readGpu()); // with no LLM loaded, the VRAM in use belongs to others
+    const budget = tuneBudgetGB(machine.gpu()); // with no LLM loaded, the VRAM in use belongs to others
     const plan = [];
     for (const ctx of ladder) {
       const est = lmstudio.estimate(key, ctx);
