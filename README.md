@@ -94,6 +94,7 @@ logging it, and llm-doctor cannot see that.
 | `llm-doctor tune [model]` | Loads the model at several context lengths, measures each with a ~3,000-token prompt, recommends one and says how to set it |
 | `llm-doctor eval <a> <b>` | Compares two models or quantizations on the same prompts (or `--prompts file`) for speed, VRAM, and answers. The four built-in prompts are a quick check, not a benchmark: use your own to judge quality |
 | `llm-doctor watch` | Monitors RAM, VRAM, shared-memory spill, GPU clock/power/temp, and loaded models live |
+| `llm-doctor report` | Prints a report to paste in an issue, without the names of your other programs (add `--bench` to include the speed) |
 
 Add `--json` to any command for machine-readable output. `llm-doctor` exits with 1 when it finds a problem.
 
